@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from aiogram.types import Chat, Message, User
 
 from app.filters.support_reply import SupportReplyTargetFilter
 from app.handlers import support as support_handlers
 from app.keyboards.admin import admin_menu_keyboard
-from app.models.enums import DeliveryStatus, Role
+from app.middlewares.user_ban import UserBanMiddleware
+from app.models.enums import DeliveryStatus, Role, UserStatus
+from app.services import support as support_service
 
 
 class AdminNavigationTests(unittest.TestCase):
@@ -55,6 +60,44 @@ class SupportReplyFilterTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(matched)
         session.scalar.assert_not_awaited()
+
+
+class SupportModerationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_photo_notification_includes_ban_for_its_sender(self) -> None:
+        thread = SimpleNamespace(id=12, unread_admin_count=0)
+        session = SimpleNamespace(scalar=AsyncMock(return_value=thread), add=MagicMock())
+        user = SimpleNamespace(id=45, telegram_id=1234, display_name="Customer")
+        message = SimpleNamespace(
+            chat=SimpleNamespace(id=user.telegram_id), message_id=29, text=None, caption=None,
+            content_type="photo", photo=[SimpleNamespace(file_id="test-photo")],
+        )
+        bot = SimpleNamespace(
+            send_message=AsyncMock(return_value=SimpleNamespace(message_id=100)),
+            copy_message=AsyncMock(return_value=SimpleNamespace(message_id=101)),
+        )
+        with (
+            patch.object(support_service, "admin_chat_ids", AsyncMock(return_value=[1])),
+            patch.object(support_service, "log_event", AsyncMock()),
+        ):
+            count = await support_service.forward_user_message_to_admins(
+                bot=bot, session=session, settings=SimpleNamespace(), user=user, message=message
+            )
+
+        self.assertEqual(count, 1)
+        button = bot.copy_message.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
+        self.assertEqual(button.text, "Banear")
+        self.assertEqual(button.callback_data, "support:ban:45")
+
+    async def test_banned_sender_cannot_reach_support_handler(self) -> None:
+        actor = User(id=1234, is_bot=False, first_name="Customer")
+        message = Message(
+            message_id=1, date=datetime.now(timezone.utc), chat=Chat(id=actor.id, type="private"),
+            from_user=actor, text="Hola",
+        )
+        session = SimpleNamespace(scalar=AsyncMock(return_value=UserStatus.BANNED))
+        handler = AsyncMock()
+        await UserBanMiddleware()(handler, message, {"session": session, "settings": SimpleNamespace(owner_ids=[])})
+        handler.assert_not_awaited()
 
 
 class SupportReplyHandlerTests(unittest.IsolatedAsyncioTestCase):

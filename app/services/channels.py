@@ -129,7 +129,7 @@ async def create_invite_links_for_plan(
         try:
             invite = await bot.create_chat_invite_link(
                 chat_id=chat_id,
-                name=f"{plan.slug}-{user.telegram_id}-{membership.id}",
+                name=f"membership-{membership.id}",
                 expire_date=expire_date,
                 member_limit=1,
                 creates_join_request=False,

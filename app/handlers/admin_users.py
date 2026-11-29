@@ -351,6 +351,7 @@ async def cb_user_reactivate(callback: CallbackQuery, session: AsyncSession, set
     actor = await get_or_create_user(session, callback.from_user)
     target.status = UserStatus.ACTIVE
     target.blocked_at = None
+    target.banned_at = None
     active_membership = await session.scalar(
         select(Membership.id).where(
             Membership.user_id == target.id,

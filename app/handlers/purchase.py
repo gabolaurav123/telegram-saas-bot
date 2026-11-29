@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.exceptions import TelegramAPIError
@@ -31,6 +33,8 @@ from app.utils.i18n import t
 from app.utils.text import DEFAULT_PAYMENT_TEMPLATE, h, money, render_template
 
 router = Router(name="purchase")
+stars_router = Router(name="stars_payments")
+logger = logging.getLogger(__name__)
 
 
 async def _render_payment_instructions(
@@ -336,65 +340,86 @@ async def _send_stars_invoice(
     except ValueError as exc:
         await callback.answer(str(exc), show_alert=True)
         return
+    # Telegram can send a checkout update as soon as the invoice is visible.
+    await session.commit()
+    try:
+        await callback.bot.send_invoice(
+            chat_id=callback.from_user.id,
+            title=prices[0].label,
+            description=(plan.description or "").strip()[:255] or f"Acceso premium por {plan.duration_days} días",
+            payload=request.invoice_payload,
+            provider_token="",
+            currency="XTR",
+            prices=prices,
+        )
+    except TelegramAPIError as exc:
+        logger.warning("Could not send Stars invoice for payment %s: %s", request.id, exc)
+        await callback.answer(t(user.preferred_language, "stars.invoice_failed"), show_alert=True)
+        return
+
     await state.clear()
-    await callback.bot.send_invoice(
-        chat_id=callback.from_user.id,
-        title=plan.name[:32],
-        description=(plan.description or f"Acceso premium por {plan.duration_days} dias")[:255],
-        payload=request.invoice_payload or str(request.id),
-        provider_token="",
-        currency="XTR",
-        prices=prices,
-    )
+    await callback.answer()
     usd_amount = request.metadata_json.get("usd_amount", "-")
     source_amount = request.metadata_json.get("source_amount", str(plan.price))
     source_currency = request.metadata_json.get("source_currency", plan.currency)
-    await callback.message.edit_text(
-        f"{t(user.preferred_language, 'stars.title')}\n\n"
-        f"{t(user.preferred_language, 'stars.original_price')}: <b>{h(source_amount)} {h(source_currency)}</b>\n"
-        f"{t(user.preferred_language, 'stars.usd_equivalent')}: <b>{h(usd_amount)} USD</b>\n"
-        f"{t(user.preferred_language, 'stars.total')}: <b>{prices[0].amount} XTR</b>\n\n"
-        f"{t(user.preferred_language, 'stars.sent')}",
-        reply_markup=main_menu_keyboard(settings.mini_app_client_url, user.preferred_language),
-    )
-    await callback.answer()
+    if isinstance(callback.message, Message):
+        try:
+            await callback.message.edit_text(
+                f"{t(user.preferred_language, 'stars.title')}\n\n"
+                f"{t(user.preferred_language, 'stars.original_price')}: <b>{h(source_amount)} {h(source_currency)}</b>\n"
+                f"{t(user.preferred_language, 'stars.usd_equivalent')}: <b>{h(usd_amount)} USD</b>\n"
+                f"{t(user.preferred_language, 'stars.total')}: <b>{prices[0].amount} XTR</b>\n\n"
+                f"{t(user.preferred_language, 'stars.sent')}",
+                reply_markup=main_menu_keyboard(settings.mini_app_client_url, user.preferred_language),
+            )
+        except TelegramAPIError as exc:
+            logger.info("Could not update the menu for Stars payment %s: %s", request.id, exc)
 
 
 def _active_plan_method(plan: Plan, method_id: int):
     return next((method for method in plan.payment_methods if method.id == method_id and method.is_active), None)
 
 
-@router.pre_checkout_query()
+@stars_router.pre_checkout_query()
 async def pre_checkout_stars(query: PreCheckoutQuery, session: AsyncSession) -> None:
-    ok = await PaymentService(session).approve_pre_checkout(payload=query.invoice_payload)
-    await query.answer(ok=ok, error_message=None if ok else "Factura vencida o no encontrada.")
+    ok = await PaymentService(session).approve_pre_checkout(
+        payload=query.invoice_payload,
+        payer_telegram_id=query.from_user.id,
+        currency=query.currency,
+        total_amount=query.total_amount,
+    )
+    await query.answer(ok=ok, error_message=None if ok else "No se pudo validar la factura. Solicita una nueva desde el bot.")
 
 
-@router.message(F.successful_payment)
+@stars_router.message(F.successful_payment)
 async def successful_stars_payment(
     message: Message,
     session: AsyncSession,
     settings: Settings,
 ) -> None:
-    if message.successful_payment is None or message.successful_payment.currency != "XTR":
+    if message.from_user is None or message.successful_payment is None or message.successful_payment.currency != "XTR":
         return
-    user = await get_or_create_user(session, message.from_user)
-    request = await PaymentService(session).process_successful_stars_payment(
+    payment_service = PaymentService(session)
+    request = await payment_service.process_successful_stars_payment(
         successful_payment=message.successful_payment,
+        payer_telegram_id=message.from_user.id,
     )
     if request is None:
         await message.answer("Pago recibido, pero no encontre la factura interna. Contacta soporte.")
         return
-    membership, links = await PaymentService(session).fulfill_approved_payment(
+    if request.membership is not None:
+        return
+    membership, links = await payment_service.fulfill_approved_payment(
         bot=message.bot,
         settings=settings,
         request=request,
         approved_by=None,
     )
+    await session.commit()
     try:
         await send_access_links(
             bot=message.bot,
-            user_telegram_id=user.telegram_id,
+            user_telegram_id=request.user.telegram_id,
             membership=membership,
             links=links,
             settings=settings,
@@ -404,7 +429,7 @@ async def successful_stars_payment(
             session,
             LogAction.ERROR,
             "Pago Stars confirmado, pero fallo el envio de links",
-            target_user_id=user.id,
+            target_user_id=request.user_id,
             severity="ERROR",
             details={"payment_request_id": request.id, "error": str(exc)},
         )
@@ -413,7 +438,7 @@ async def successful_stars_payment(
         )
 
 
-@router.message(F.refunded_payment)
+@stars_router.message(F.refunded_payment)
 async def refunded_stars_payment(message: Message, session: AsyncSession) -> None:
     refunded = getattr(message, "refunded_payment", None)
     if refunded is None or getattr(refunded, "currency", None) != "XTR":

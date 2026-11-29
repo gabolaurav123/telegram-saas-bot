@@ -1,20 +1,62 @@
 from __future__ import annotations
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.context import FSMContext
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import Settings
 from app.filters.support_reply import SupportReplyTargetFilter
-from app.models.enums import DeliveryStatus
-from app.services.admins import get_role, permissions_for
+from app.models.enums import DeliveryStatus, LogAction, Role, UserStatus
+from app.models.user import User
+from app.services.admins import get_role, permissions_for, require_role
+from app.services.logs import log_event
 from app.services.quick_replies import get_quick_reply_by_command
 from app.services.support import bridge_admin_reply, forward_user_message_to_admins
-from app.services.users import get_or_create_user
+from app.services.users import ban_user, get_or_create_user
 
 reply_router = Router(name="support_replies")
 router = Router(name="support")
+
+
+@router.callback_query(F.data.startswith("support:ban:"))
+async def cb_ban_support_user(
+    callback: CallbackQuery,
+    session: AsyncSession,
+    settings: Settings,
+) -> None:
+    try:
+        await require_role(session, callback.from_user.id, settings, Role.ADMIN)
+    except PermissionError:
+        await callback.answer("No tienes permiso para banear usuarios.", show_alert=True)
+        return
+    user_id = int(callback.data.rsplit(":", 1)[-1])
+    user = await session.get(User, user_id, with_for_update=True)
+    if user is None:
+        await callback.answer("Usuario no encontrado.", show_alert=True)
+        return
+    if await get_role(session, user.telegram_id, settings) is not None:
+        await callback.answer("No se puede banear a un administrador.", show_alert=True)
+        return
+    if user.status != UserStatus.BANNED:
+        actor = await get_or_create_user(session, callback.from_user)
+        await ban_user(session, user, actor_user_id=actor.id)
+        await log_event(
+            session,
+            LogAction.USER_BANNED,
+            "Usuario baneado desde soporte",
+            actor_user_id=actor.id,
+            target_user_id=user.id,
+            details={"source": "support"},
+        )
+        await session.commit()
+    await callback.answer("Usuario baneado.")
+    if isinstance(callback.message, Message):
+        try:
+            await callback.message.edit_reply_markup(reply_markup=None)
+        except TelegramAPIError:
+            pass
 
 
 @reply_router.message(SupportReplyTargetFilter())

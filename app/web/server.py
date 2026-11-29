@@ -16,7 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from app.config.settings import Settings
 from app.keyboards.user import payment_methods_keyboard, renewal_payment_methods_keyboard
-from app.models.enums import MembershipStatus, PaymentRequestStatus, Role
+from app.models.enums import MembershipStatus, PaymentRequestStatus, Role, UserStatus
 from app.models.membership import Membership
 from app.models.payment_request import PaymentRequest
 from app.models.plan import Plan
@@ -33,7 +33,7 @@ from app.services.payments import (
     get_payment_request_for_update,
     list_pending_payment_requests,
 )
-from app.services.plans import get_plan, list_plans, toggle_plan_payment_method
+from app.services.plans import get_plan, list_plans, toggle_plan_payment_method, update_plan_description
 from app.services.runtime_settings import update_runtime_setting
 from app.services.stats import get_overview
 from app.services.support import forward_webapp_text_to_admins
@@ -159,6 +159,7 @@ def create_web_application(
         "/api/admin/plans/{plan_id:\\d+}/methods/{method_id:\\d+}/toggle",
         admin_toggle_plan_method,
     )
+    application.router.add_patch("/api/admin/plans/{plan_id:\\d+}/description", admin_edit_plan_description)
     application.router.add_post("/api/admin/settings/{key}", admin_update_setting)
     application.router.add_static("/assets", STATIC_DIR, append_version=True)
     return application
@@ -436,6 +437,19 @@ async def admin_toggle_plan_method(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "enabled": any(item.id == method_id for item in plan.payment_methods)})
 
 
+async def admin_edit_plan_description(request: web.Request) -> web.Response:
+    async with request.app[SESSION_FACTORY_KEY]() as session:
+        actor, _ = await _authenticated_admin(request, session, permission="manage_catalog")
+        payload = await request.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("description"), str):
+            raise ValueError("Envía la descripción como texto.")
+        plan = await update_plan_description(
+            session, int(request.match_info["plan_id"]), payload["description"], actor=actor
+        )
+        await session.commit()
+        return web.json_response({"ok": True, "description": plan.description or ""})
+
+
 async def admin_update_setting(request: web.Request) -> web.Response:
     payload = await request.json()
     async with request.app[SESSION_FACTORY_KEY]() as session:
@@ -466,6 +480,8 @@ async def _authenticated_user(request: web.Request, session: AsyncSession) -> Us
     user = await get_user_by_telegram_id(session, webapp_user.id)
     if user is None:
         raise PermissionError("Primero inicia el bot con /start.")
+    if user.status == UserStatus.BANNED and user.telegram_id not in settings.owner_ids:
+        raise PermissionError("Tu acceso al bot está bloqueado.")
     return user
 
 

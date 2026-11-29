@@ -505,6 +505,8 @@ textarea:focus, input:focus, select:focus { border-color: var(--teal); box-shado
 
 .admin-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .plan-card.inactive { opacity: 0.7; box-shadow: none; }
+.plan-description-editor summary { cursor: pointer; color: var(--teal); font-weight: 700; }
+.plan-description-editor textarea { margin: 8px 0; }
 .method-list { display: grid; gap: 7px; padding-top: 4px; }
 .method-row { min-height: 40px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; }
 .method-row span { min-width: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 650; }

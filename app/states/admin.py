@@ -3,6 +3,7 @@ from aiogram.fsm.state import State, StatesGroup
 
 class AdminPlanStates(StatesGroup):
     waiting_create_payload = State()
+    waiting_description = State()
     waiting_message_method = State()
     waiting_message_template = State()
     waiting_link_channel = State()

@@ -148,7 +148,7 @@ async def send_access_links(
         link_lines = "\n".join(f"- <b>{h(title)}</b>: {h(link)}" for title, link in links)
     else:
         link_lines = (
-            "El pago fue aprobado, pero no hay canales o grupos vinculados al plan. "
+            "El pago fue aprobado y aún no hay enlaces disponibles. "
             "Contacta soporte para recibir acceso."
         )
     text = (

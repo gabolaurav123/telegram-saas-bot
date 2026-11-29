@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config.settings import Settings
+from app.keyboards.admin import support_ban_keyboard
 from app.models.enums import LogAction
 from app.models.messaging import InboxMessage, OutboundMessage
 from app.models.support import SupportReplyMap, SupportThread
@@ -56,7 +57,7 @@ async def forward_user_message_to_admins(
         )
     )
 
-    text_preview = message.text or message.caption or message.content_type
+    text_preview = (message.text or message.caption or message.content_type)[:500]
     header = (
         "<b>Nuevo mensaje de usuario</b>\n\n"
         f"Nombre: {h(user.display_name)}\n"
@@ -64,6 +65,7 @@ async def forward_user_message_to_admins(
         f"Mensaje:\n{h(text_preview)}"
     )
     sent_count = 0
+    ban_keyboard = support_ban_keyboard(user.id)
     for chat_id in await admin_chat_ids(session, settings):
         try:
             header_message = await bot.send_message(chat_id, header)
@@ -71,6 +73,7 @@ async def forward_user_message_to_admins(
                 chat_id=chat_id,
                 from_chat_id=message.chat.id,
                 message_id=message.message_id,
+                reply_markup=ban_keyboard,
             )
         except TelegramAPIError:
             continue
@@ -144,9 +147,10 @@ async def forward_webapp_text_to_admins(
         "Responde a este mensaje para contestar al usuario."
     )
     sent_count = 0
+    ban_keyboard = support_ban_keyboard(user.id)
     for chat_id in await admin_chat_ids(session, settings):
         try:
-            sent = await bot.send_message(chat_id, header)
+            sent = await bot.send_message(chat_id, header, reply_markup=ban_keyboard)
         except TelegramAPIError:
             continue
         session.add(

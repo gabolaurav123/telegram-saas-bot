@@ -4,12 +4,13 @@ from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.enums import LogAction, PaymentRequestStatus, ProofKind, UserStatus
+from app.models.enums import LogAction, PaymentRequestStatus, ProofKind
 from app.models.payment_method import PaymentMethod
 from app.models.payment_request import PaymentRequest
 from app.models.plan import Plan
 from app.models.user import User
 from app.services.logs import log_event
+from app.services.users import ban_user
 from app.utils.time import utc_now
 
 
@@ -198,8 +199,7 @@ async def mark_payment_banned(
     request.status = PaymentRequestStatus.BANNED
     request.reviewed_by_id = admin_user.id
     request.reviewed_at = utc_now()
-    request.user.status = UserStatus.BANNED
-    request.user.banned_at = utc_now()
+    await ban_user(session, request.user, actor_user_id=admin_user.id)
     await log_event(
         session,
         LogAction.USER_BANNED,

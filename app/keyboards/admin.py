@@ -278,6 +278,12 @@ def payment_review_keyboard(request_id: int, user_telegram_id: int) -> InlineKey
     return builder.as_markup()
 
 
+def support_ban_keyboard(user_id: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Banear", callback_data=f"support:ban:{user_id}")
+    return builder.as_markup()
+
+
 def admin_plans_keyboard(plans: list[Plan]) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.button(text="Crear plan", callback_data="adm:plans:create")
@@ -294,6 +300,7 @@ def admin_plans_keyboard(plans: list[Plan]) -> InlineKeyboardMarkup:
 
 def admin_plan_detail_keyboard(plan_id: int) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
+    builder.button(text="Editar descripción", callback_data=f"adm:plans:description:{plan_id}")
     builder.button(text="Activar/desactivar", callback_data=f"adm:plans:toggle:{plan_id}")
     builder.button(text="Metodos del plan", callback_data=f"adm:plans:methods:{plan_id}")
     builder.button(text="Vincular canal", callback_data=f"adm:plans:link_channel:{plan_id}")

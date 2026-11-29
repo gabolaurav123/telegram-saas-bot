@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config.settings import Settings
-from app.models.enums import CRMStatus, LogAction, MembershipStatus, PaymentProvider, PaymentRequestStatus, ProofKind
+from app.models.enums import CRMStatus, LogAction, MembershipStatus, PaymentProvider, PaymentRequestStatus, ProofKind, UserStatus
 from app.models.membership import Membership
 from app.models.payment_integration import ExternalPaymentSession
 from app.models.payment_integration import TelegramStarsPayment
@@ -170,6 +170,8 @@ class PaymentService:
             raise ValueError("Telegram Stars esta desactivado.")
         if payment_method.provider != PaymentProvider.TELEGRAM_STARS:
             raise ValueError("El metodo seleccionado no es Telegram Stars.")
+        if user.status == UserStatus.BANNED:
+            raise ValueError("Tu acceso al bot está bloqueado.")
         conversion = plan_price_to_stars(plan, settings)
         amount_stars = conversion.stars_amount
         payload = f"stars:{plan.id}:{user.id}:{secrets.token_urlsafe(16)}"[:128]
@@ -221,7 +223,8 @@ class PaymentService:
             target_user_id=user.id,
             details={"payment_request_id": request.id, "payload": payload, "amount_stars": amount_stars},
         )
-        return request, stars_payment, [LabeledPrice(label=plan.name[:32], amount=amount_stars)]
+        label = plan.name.strip()[:32] or "Membresía"
+        return request, stars_payment, [LabeledPrice(label=label, amount=amount_stars)]
 
     async def create_external_payment_session(
         self,
@@ -271,22 +274,44 @@ class PaymentService:
         )
         return request, external_session
 
-    async def approve_pre_checkout(self, *, payload: str) -> bool:
+    async def approve_pre_checkout(
+        self,
+        *,
+        payload: str,
+        payer_telegram_id: int,
+        currency: str,
+        total_amount: int,
+    ) -> bool:
+        if currency != "XTR":
+            return False
         record = await self.session.scalar(
-            select(TelegramStarsPayment).where(TelegramStarsPayment.invoice_payload == payload)
+            select(TelegramStarsPayment.id)
+            .join(PaymentRequest, PaymentRequest.id == TelegramStarsPayment.payment_request_id)
+            .join(User, User.id == PaymentRequest.user_id)
+            .where(
+                TelegramStarsPayment.invoice_payload == payload,
+                TelegramStarsPayment.status == "INVOICE_CREATED",
+                TelegramStarsPayment.amount_stars == total_amount,
+                PaymentRequest.status == PaymentRequestStatus.INVOICE_CREATED,
+                PaymentRequest.currency == currency,
+                PaymentRequest.amount == total_amount,
+                User.telegram_id == payer_telegram_id,
+                User.status != UserStatus.BANNED,
+            )
         )
-        return record is not None and record.status not in {"PAID", "REFUNDED"}
+        return record is not None
 
     async def process_successful_stars_payment(
         self,
         *,
         successful_payment: SuccessfulPayment,
+        payer_telegram_id: int,
     ) -> PaymentRequest | None:
         payload = successful_payment.invoice_payload
         stars_payment = await self.session.scalar(
             select(TelegramStarsPayment)
-            .options(selectinload(TelegramStarsPayment.payment_request).selectinload(PaymentRequest.user))
             .where(TelegramStarsPayment.invoice_payload == payload)
+            .with_for_update()
         )
         if stars_payment is None:
             return None
@@ -297,13 +322,23 @@ class PaymentService:
                 selectinload(PaymentRequest.plan).selectinload(Plan.channels),
                 selectinload(PaymentRequest.plan).selectinload(Plan.groups),
                 selectinload(PaymentRequest.payment_method),
+                selectinload(PaymentRequest.membership),
             )
             .where(PaymentRequest.id == stars_payment.payment_request_id)
+            .with_for_update()
         )
-        if request is None:
+        if (
+            request is None
+            or request.user.telegram_id != payer_telegram_id
+            or request.currency != successful_payment.currency
+            or request.amount != successful_payment.total_amount
+            or stars_payment.amount_stars != successful_payment.total_amount
+        ):
             return None
         if request.status == PaymentRequestStatus.APPROVED:
-            return request
+            return request if request.telegram_payment_charge_id == successful_payment.telegram_payment_charge_id else None
+        if request.status != PaymentRequestStatus.INVOICE_CREATED or stars_payment.status != "INVOICE_CREATED":
+            return None
 
         stars_payment.status = "PAID"
         stars_payment.telegram_payment_charge_id = successful_payment.telegram_payment_charge_id
@@ -342,7 +377,7 @@ class PaymentService:
         stars_payment = await self.session.scalar(
             select(TelegramStarsPayment).where(
                 TelegramStarsPayment.telegram_payment_charge_id == telegram_payment_charge_id
-            )
+            ).with_for_update()
         )
         if stars_payment is None:
             return None

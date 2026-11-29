@@ -31,6 +31,7 @@ from app.services.plans import (
     set_plan_payment_message,
     toggle_plan,
     toggle_plan_payment_method,
+    update_plan_description,
 )
 from app.services.users import get_or_create_user
 from app.states.admin import AdminPaymentMethodStates, AdminPlanStates
@@ -101,15 +102,74 @@ async def receive_plan_payload(
 
 
 @router.callback_query(F.data.startswith("adm:plans:view:"))
-async def cb_view_admin_plan(callback: CallbackQuery, session: AsyncSession, settings: Settings) -> None:
+async def cb_view_admin_plan(
+    callback: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+    settings: Settings,
+) -> None:
     await require_role(session, callback.from_user.id, settings, Role.ADMIN)
     plan_id = int(callback.data.split(":")[-1])
     plan = await get_plan(session, plan_id)
     if plan is None:
         await callback.answer("Plan no encontrado.", show_alert=True)
         return
+    if await state.get_state() == AdminPlanStates.waiting_description.state:
+        await state.clear()
     await callback.message.edit_text(_plan_admin_text(plan, settings), reply_markup=admin_plan_detail_keyboard(plan.id))
     await callback.answer()
+
+
+@router.callback_query(F.data.startswith("adm:plans:description:"))
+async def cb_edit_plan_description(
+    callback: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+    settings: Settings,
+) -> None:
+    await require_role(session, callback.from_user.id, settings, Role.ADMIN)
+    plan = await get_plan(session, int(callback.data.split(":")[-1]))
+    if plan is None:
+        await callback.answer("Plan no encontrado.", show_alert=True)
+        return
+    await state.set_data({"plan_id": plan.id})
+    await state.set_state(AdminPlanStates.waiting_description)
+    current_description = h((plan.description or "Sin descripción")[:2000])
+    await callback.message.edit_text(
+        f"<b>Editar descripción de {h(plan.name)}</b>\n\n"
+        f"{current_description}\n\n"
+        "Envía la nueva descripción o un guion (-) para vaciarla.",
+        reply_markup=back_admin_keyboard(f"adm:plans:view:{plan.id}", "Volver al plan"),
+    )
+    await callback.answer()
+
+
+@router.message(AdminPlanStates.waiting_description, F.text)
+async def receive_plan_description(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+    settings: Settings,
+) -> None:
+    await require_role(session, message.from_user.id, settings, Role.ADMIN)
+    actor = await get_or_create_user(session, message.from_user)
+    data = await state.get_data()
+    description = message.text.strip()
+    try:
+        plan = await update_plan_description(
+            session,
+            int(data["plan_id"]),
+            "" if description == "-" else description,
+            actor=actor,
+        )
+    except ValueError as exc:
+        await message.answer(h(str(exc)))
+        return
+    await state.clear()
+    await message.answer(
+        f"Descripción guardada para <b>{h(plan.name)}</b>.",
+        reply_markup=back_admin_keyboard(f"adm:plans:view:{plan.id}", "Volver al plan"),
+    )
 
 
 @router.callback_query(F.data.startswith("adm:plans:toggle:"))

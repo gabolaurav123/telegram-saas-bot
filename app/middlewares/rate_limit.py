@@ -21,6 +21,8 @@ class RateLimitMiddleware(BaseMiddleware):
         event: TelegramObject,
         data: dict[str, Any],
     ) -> Any:
+        if isinstance(event, Message) and (event.successful_payment or event.refunded_payment):
+            return await handler(event, data)
         user_id = self._user_id(event)
         if user_id is None:
             return await handler(event, data)

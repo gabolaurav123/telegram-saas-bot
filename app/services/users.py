@@ -4,8 +4,9 @@ from aiogram.types import User as TelegramUser
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.enums import LogAction, UserStatus
+from app.models.enums import CRMStatus, LogAction, UserStatus
 from app.models.user import User
+from app.services.crm import set_crm_status
 from app.services.logs import log_event
 from app.utils.i18n import normalize_language
 from app.utils.time import utc_now
@@ -64,9 +65,12 @@ async def get_or_create_user_with_flag(
     return user, False
 
 
-async def ban_user(session: AsyncSession, user: User) -> None:
+async def ban_user(session: AsyncSession, user: User, *, actor_user_id: int) -> None:
     user.status = UserStatus.BANNED
     user.banned_at = utc_now()
+    await set_crm_status(
+        session, user=user, status=CRMStatus.BLOCKED, reason="admin_ban", actor_user_id=actor_user_id
+    )
 
 
 async def set_preferred_language(

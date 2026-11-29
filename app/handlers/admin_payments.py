@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import Settings
 from app.models.enums import Role
-from app.services.admins import require_permission
+from app.services.admins import get_role, require_permission
 from app.services.locks import payment_lock
 from app.services.notifications import send_access_links, send_payment_rejected
 from app.services.payment_service import PaymentService
@@ -139,6 +139,9 @@ async def cb_ban_from_payment(
         request = await get_payment_request_for_update(session, request_id)
         if request is None:
             await callback.answer("Solicitud no encontrada.", show_alert=True)
+            return
+        if await get_role(session, request.user.telegram_id, settings) is not None:
+            await callback.answer("No se puede banear a un administrador.", show_alert=True)
             return
         await mark_payment_banned(session, request=request, admin_user=admin_user)
     await _mark_admin_message(callback, f"Usuario {h(request.user.display_name)} baneado.")

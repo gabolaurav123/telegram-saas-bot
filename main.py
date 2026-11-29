@@ -32,6 +32,7 @@ from app.handlers import (
 )
 from app.middlewares.database import DatabaseSessionMiddleware
 from app.middlewares.rate_limit import RateLimitMiddleware
+from app.middlewares.user_ban import UserBanMiddleware
 from app.scheduler.setup import setup_scheduler
 from app.services.payment_methods import ensure_default_payment_methods
 from app.services.quick_replies import ensure_default_quick_replies
@@ -96,8 +97,12 @@ async def bootstrap() -> None:
     )
     dp.message.middleware(rate_limiter)
     dp.callback_query.middleware(rate_limiter)
+    user_ban = UserBanMiddleware()
+    dp.message.middleware(user_ban)
+    dp.callback_query.middleware(user_ban)
 
     dp.include_routers(
+        purchase.stars_router,
         support.reply_router,
         common.router,
         plans.router,
@@ -132,7 +137,7 @@ async def bootstrap() -> None:
         )
 
     try:
-        await bot.delete_webhook(drop_pending_updates=True)
+        await bot.delete_webhook()
         logger.info("Bot polling started")
         await dp.start_polling(bot)
     finally:

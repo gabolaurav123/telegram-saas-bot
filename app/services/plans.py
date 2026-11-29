@@ -100,6 +100,30 @@ async def create_plan(
     return plan
 
 
+async def update_plan_description(
+    session: AsyncSession,
+    plan_id: int,
+    description: str,
+    *,
+    actor: User,
+) -> Plan:
+    description = description.strip()
+    if len(description) > 2000:
+        raise ValueError("La descripción admite hasta 2000 caracteres.")
+    plan = await get_plan(session, plan_id)
+    if plan is None:
+        raise ValueError("Plan no encontrado.")
+    plan.description = description or None
+    await log_event(
+        session,
+        LogAction.PLAN_UPDATED,
+        f"Descripción actualizada para {plan.name}",
+        actor_user_id=actor.id,
+        details={"plan_id": plan.id, "field": "description"},
+    )
+    return plan
+
+
 async def toggle_plan(session: AsyncSession, plan_id: int, *, actor: User | None = None) -> Plan:
     plan = await get_plan(session, plan_id)
     if plan is None:

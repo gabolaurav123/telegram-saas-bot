@@ -147,6 +147,18 @@ function renderPlans(plans, permissions) {
       return row;
     }));
     card.append(header, price, facts);
+    if (permissions.manage_catalog) {
+      const editor = el("details", "plan-description-editor");
+      const summary = el("summary", "", "Editar descripción");
+      const description = el("textarea");
+      description.value = plan.description;
+      description.maxLength = 2000;
+      description.setAttribute("aria-label", `Descripción de ${plan.name}`);
+      const save = button("Guardar descripción", "button secondary");
+      save.addEventListener("click", () => savePlanDescription(plan, editor, description, save));
+      editor.append(summary, description, save);
+      card.append(editor);
+    }
     if (plan.stars) card.append(el("div", "stars-note", `${plan.stars.usd} USD = ${plan.stars.amount} Stars`));
     card.append(methods);
     return card;
@@ -266,6 +278,19 @@ async function saveSetting(key, input, trigger) {
     });
     await loadDashboard();
     showToast("Configuracion guardada.");
+  });
+}
+
+async function savePlanDescription(plan, editor, input, trigger) {
+  await withBusy(trigger, async () => {
+    const result = await api(`/api/admin/plans/${plan.id}/description`, {
+      method: "PATCH",
+      body: JSON.stringify({ description: input.value }),
+    });
+    plan.description = result.description;
+    input.value = result.description;
+    editor.open = false;
+    showToast("Descripción guardada.");
   });
 }
 
