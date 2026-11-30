@@ -39,6 +39,8 @@ from app.services.quick_replies import ensure_default_quick_replies
 from app.services.runtime_settings import load_runtime_settings
 from app.services.telegram_ui import configure_telegram_ui
 from app.web.server import start_web_server
+from lina_studio.core import Studio
+from lina_studio.telegram import router as website_router
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +90,7 @@ async def bootstrap() -> None:
 
     dp = Dispatcher(storage=MemoryStorage())
     dp.workflow_data.update(settings=settings)
+    dp.workflow_data["studio"] = Studio(async_session_factory, bot, settings, me.username or "")
 
     logger.info("Registering middlewares and routers")
     dp.update.middleware(DatabaseSessionMiddleware(async_session_factory))
@@ -102,6 +105,7 @@ async def bootstrap() -> None:
     dp.callback_query.middleware(user_ban)
 
     dp.include_routers(
+        website_router,
         purchase.stars_router,
         support.reply_router,
         common.router,

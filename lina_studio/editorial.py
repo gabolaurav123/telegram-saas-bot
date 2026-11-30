@@ -1,0 +1,159 @@
+from decimal import Decimal, InvalidOperation
+
+from .core import amount_for, endpoint, note, payload, pricing, require, row, rows, run, scalar, string
+
+POST_COLS = "p.id,p.section,p.access,p.title,p.body,p.art,p.mxn,p.target,p.published,p.tg_chat,p.tg_message,p.tg_file,p.tg_type,p.tg_size,p.media,p.created_at"
+POST_FROM = """ FROM lina_web.posts p LEFT JOIN lina_web.media m ON m.id=p.media """
+POST_EXTRA = """,m.mime AS mime,
+ EXISTS(SELECT 1 FROM lina_web.orders o WHERE o.account=:uid AND o.post=p.id AND o.state='paid') AS owned,
+ EXISTS(SELECT 1 FROM lina_web.hearts h WHERE h.post=p.id AND h.account=:uid) AS liked,
+ (SELECT count(*) FROM lina_web.hearts h WHERE h.post=p.id) AS likes,
+ (SELECT count(*) FROM lina_web.comments c WHERE c.post=p.id) AS comments"""
+CATALOG_SECTIONS = ("blog","galeria","contenido","vip")
+
+
+async def get_post(db, pid, actor):
+    post=await row(db,"SELECT "+POST_COLS+POST_EXTRA+POST_FROM+" WHERE p.id=:pid",pid=pid,uid=actor["id"] if actor else 0)
+    admin=actor and actor["admin"]
+    require(post and (admin or (post["published"] or post["owned"]) and (not post["target"] or actor and post["target"]==actor["id"])),
+            "Publicación no disponible.",404)
+    return post
+
+
+def can_view(post,actor):
+    return bool((actor and actor["admin"]) or post["access"]=="public" or post["owned"] or
+                (post["access"]=="vip" and actor and actor["vip"]))
+
+
+def present(post,actor,studio,plan):
+    allowed=can_view(post,actor)
+    pid=post["id"]
+    mime=post["mime"] or post["tg_type"] or ""
+    tg_only=bool(not post["media"] and post["tg_file"] and (post["tg_size"] or 0)>20*1024*1024)
+    # Never use premium media as a public teaser.
+    art=post["art"] if allowed else None
+    url=f"/studio-api/posts/{pid}/media" if allowed and (post["media"] or post["tg_file"] and not tg_only) else None
+    telegram=None
+    if allowed and tg_only and str(post["tg_chat"]).startswith("-100"):
+        telegram=f"https://t.me/c/{str(post['tg_chat'])[4:]}/{post['tg_message']}"
+    result={key:post[key] for key in ("id","section","access","title","mxn","created_at","likes","liked","comments","published")}
+    result.update(body=post["body"] if allowed else "",allowed=allowed,owned=post["owned"],art=art,
+                  url=url,mime=mime,telegram=telegram,usd=amount_for(post["mxn"],studio,plan)[1],personal=bool(post["target"]))
+    if actor and actor["admin"]:
+        result["target"]=post["target"]
+    return result
+
+
+@endpoint("GET","posts")
+async def catalog(request,db,studio,actor):
+    plan,_=await pricing(db,studio)
+    section=request.query.get("section","all")
+    require(section=="all" or section in CATALOG_SECTIONS,"Sección inválida.")
+    uid=actor["id"] if actor else 0
+    admin=bool(actor and actor["admin"] and request.query.get("manage")=="1")
+    before=request.query.get("before","")
+    cursor=int(before) if before.isdigit() and len(before)<=18 else 2**63-1
+    result=await rows(db,"SELECT "+POST_COLS+POST_EXTRA+POST_FROM+"""
+        WHERE (:all OR p.section=:section) AND (p.published OR :admin OR EXISTS(SELECT 1 FROM lina_web.orders o WHERE o.account=:uid AND o.post=p.id AND o.state='paid'))
+        AND (p.target IS NULL OR p.target=:uid OR :admin) AND p.id<:cursor
+        AND (p.section<>'vip' OR :vip OR :admin) ORDER BY p.id DESC LIMIT 31""",
+        uid=uid,section=section,all=section=="all",admin=admin,cursor=cursor,vip=bool(actor and (actor["vip"] or actor["admin"])))
+    return {"posts":[present(p,actor,studio,plan) for p in result[:30]],"next":result[29]["id"] if len(result)>30 else None}
+
+
+@endpoint("GET",r"posts/{pid:\d+}")
+async def detail(request,db,studio,actor):
+    post=await get_post(db,int(request.match_info["pid"]),actor)
+    require(post["section"]!="vip" or can_view(post,actor),"Necesitas un VIP activo.",403)
+    plan,_=await pricing(db,studio)
+    comments=await rows(db,"""SELECT c.id,c.body,c.created_at,a.alias FROM lina_web.comments c JOIN lina_web.accounts a ON a.id=c.account
+        WHERE c.post=:pid AND NOT a.blocked ORDER BY c.id DESC LIMIT 100""",pid=post["id"]) if can_view(post,actor) else []
+    return {"post":present(post,actor,studio,plan),"comments":comments}
+
+
+@endpoint("POST",r"posts/{pid:\d+}/interact","user")
+async def interact(request,db,studio,actor):
+    pid=int(request.match_info["pid"])
+    post=await get_post(db,pid,actor)
+    require(can_view(post,actor),"Desbloquea la publicación para participar.",403)
+    data=await payload(request)
+    uid=actor["id"]
+    await studio.limit(f"interact:{uid}",30,60)
+    if data.get("action")=="like":
+        if data.get("liked") is True:
+            await run(db,"INSERT INTO lina_web.hearts(post,account) VALUES(:pid,:uid) ON CONFLICT DO NOTHING",pid=pid,uid=uid)
+        else:
+            await run(db,"DELETE FROM lina_web.hearts WHERE post=:pid AND account=:uid",pid=pid,uid=uid)
+    elif data.get("action")=="comment":
+        await run(db,"INSERT INTO lina_web.comments(post,account,body) VALUES(:pid,:uid,:body)",pid=pid,uid=uid,body=string(data,"body",900))
+    elif data.get("action")=="moderate":
+        require(actor["admin"],"Acceso reservado.",403)
+        await run(db,"DELETE FROM lina_web.comments WHERE id=:cid AND post=:pid",cid=int(data.get("comment") or 0),pid=pid)
+    else:
+        require(False,"Acción inválida.")
+    return {"ok":True}
+
+
+@endpoint("POST","briefs","user")
+async def new_brief(request,db,studio,actor):
+    data=await payload(request)
+    kind=data.get("kind")
+    require(kind in ("Fotografía","Video"),"Selecciona el tipo de encargo.")
+    await studio.limit(f'brief:{actor["id"]}',8,86400)
+    await run(db,"INSERT INTO lina_web.briefs(account,kind,body) VALUES(:uid,:kind,:body)",
+              uid=actor["id"],kind=kind,body=string(data,"body",1800,5))
+    await note(db,actor["id"],"Tu encargo llegó al estudio. Recibirás una notificación cuando Lina prepare tu propuesta.")
+    return {"ok":True}
+
+
+@endpoint("POST","admin/posts","admin")
+@endpoint("POST",r"admin/posts/{pid:\d+}","admin")
+async def edit(request,db,studio,actor):
+    data=await payload(request)
+    pid=int(request.match_info.get("pid",0))
+    original=await get_post(db,pid,actor) if pid else None
+    section=data.get("section")
+    require(section in CATALOG_SECTIONS,"Elige una sección.")
+    access={"vip":"vip","contenido":"paid"}.get(section,"public")
+    try:
+        mxn=Decimal(str(data.get("mxn") or 0)).quantize(Decimal(".01"))
+    except (InvalidOperation,ValueError):
+        mxn=Decimal(-1)
+    require(mxn.is_finite() and (access!="paid" or 0<mxn<=100000),"Elige un precio válido en MXN.")
+    media=int(data.get("media") or 0) or (original["media"] if original else None)
+    if media and (not original or original["media"]!=media):
+        require(await scalar(db,"SELECT id FROM lina_web.media WHERE id=:mid AND purpose='post' AND owner=:uid",
+                             mid=media,uid=actor["id"]),"Archivo no disponible.")
+    target=int(data.get("target") or 0) or None
+    brief_id=int(data.get("brief") or 0)
+    if brief_id:
+        brief=await row(db,"SELECT account,post FROM lina_web.briefs WHERE id=:bid FOR UPDATE",bid=brief_id)
+        require(brief and not brief["post"],"El encargo ya fue atendido.")
+        target=brief["account"]
+    if target:
+        require(access=="paid" and await scalar(db,"SELECT id FROM lina_web.accounts WHERE id=:uid",uid=target),"Destinatario inválido.")
+    if original and (original["target"] or original["access"]!="public"):
+        require(original["access"]==access and original["target"]==target,"Crea una publicación nueva para cambiar el público de un archivo protegido.")
+    published=data.get("published") is True
+    if access=="paid" and published:
+        require(media,"Sube el archivo que recibirá el comprador.")
+    fields=dict(section=section,access=access,title=string(data,"title",150),body=string(data,"body",12000,0),
+                mxn=mxn if access=="paid" else Decimal(0),target=target,media=media,published=published)
+    if pid:
+        await run(db,"""UPDATE lina_web.posts SET section=:section,access=:access,title=:title,body=:body,
+            mxn=:mxn,target=:target,media=:media,published=:published WHERE id=:pid""",pid=pid,**fields)
+    else:
+        pid=await scalar(db,"""INSERT INTO lina_web.posts(section,access,title,body,mxn,target,media,published)
+            VALUES(:section,:access,:title,:body,:mxn,:target,:media,:published) RETURNING id""",**fields)
+    if brief_id:
+        await run(db,"UPDATE lina_web.briefs SET post=:pid WHERE id=:bid",pid=pid,bid=brief_id)
+    if target and published:
+        await note(db,target, "Tu contenido personalizado está disponible en Contenido: "+fields["title"])
+    return {"id":pid}
+
+
+@endpoint("POST","admin/plan","admin")
+async def edit_plan(request,db,studio,actor):
+    body=string(await payload(request),"description",2000,0)
+    await run(db,"INSERT INTO lina_web.settings(key,value) VALUES('plan_description',:body) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",body=body)
+    return {"ok":True}

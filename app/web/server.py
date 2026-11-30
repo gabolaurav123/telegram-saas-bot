@@ -130,6 +130,8 @@ def create_web_application(
     application[SETTINGS_KEY] = settings
     application[SESSION_FACTORY_KEY] = session_factory
     application[BOT_USERNAME_KEY] = bot_username
+    from lina_studio.core import install as install_lina_studio
+    install_lina_studio(application, session_factory, bot, settings, bot_username)
     application.router.add_get("/", root_redirect)
     application.router.add_get("/health", health)
     application.router.add_get("/miniapp", client_page)
