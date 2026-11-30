@@ -31,15 +31,17 @@ async def website_code(message: Message, session, studio):
 @router.pre_checkout_query(F.invoice_payload.startswith("linaw:"))
 async def precheckout(query: PreCheckoutQuery, session, studio):
     await studio.initialize()
-    item=await row(session,"""SELECT o.id,o.stars,o.state,a.telegram_id,a.blocked,p.published,
+    item=await row(session,"""SELECT o.id,o.stars,o.state,o.checkout_ref,o.reviewed_at<now()-interval '15 minutes' AS stale,
+        a.telegram_id,a.blocked,p.published,
         EXISTS(SELECT 1 FROM users u WHERE u.telegram_id=a.telegram_id AND u.status IN ('BANNED','SUSPENDED')) AS tg_blocked
         FROM lina_web.orders o JOIN lina_web.accounts a ON a.id=o.account LEFT JOIN lina_web.posts p ON p.id=o.post
         WHERE o.invoice=:payload FOR UPDATE OF o""",payload=query.invoice_payload)
-    ok=bool(item and item["state"] in ("open","charging") and not item["blocked"] and not item["tg_blocked"] and
+    ok=bool(item and (item["state"]=="open" or item["state"]=="charging" and (item["checkout_ref"]==query.id or item["stale"]))
+            and not item["blocked"] and not item["tg_blocked"] and
             item["published"] is not False and item["telegram_id"]==query.from_user.id and
             query.currency=="XTR" and query.total_amount==item["stars"])
     if ok:
-        await run(session,"UPDATE lina_web.orders SET state='charging',reviewed_at=now() WHERE id=:oid",oid=item["id"])
+        await run(session,"UPDATE lina_web.orders SET state='charging',reviewed_at=now(),checkout_ref=:ref WHERE id=:oid",oid=item["id"],ref=query.id)
         await session.commit()
     await query.answer(ok=ok,error_message=None if ok else "Revisa la cuenta vinculada y abre la compra desde la web de Lina Caloff.")
 
@@ -50,8 +52,13 @@ async def success(message: Message, session, studio):
     p=message.successful_payment
     order=await row(session,"""SELECT o.*,a.telegram_id FROM lina_web.orders o JOIN lina_web.accounts a ON a.id=o.account
         WHERE o.invoice=:payload FOR UPDATE OF o""",payload=p.invoice_payload)
-    if (not order or order["state"] not in ("open","charging") or p.currency!="XTR" or p.total_amount!=order["stars"]
+    if (not order or p.currency!="XTR" or p.total_amount!=order["stars"]
             or message.from_user.id!=order["telegram_id"]):
+        return
+    if order["state"] in ("paid","refunded") and order["charge"]!=p.telegram_payment_charge_id:
+        await studio.bot.refund_star_payment(user_id=message.from_user.id,telegram_payment_charge_id=p.telegram_payment_charge_id)
+        return
+    if order["state"] not in ("open","charging"):
         return
     await settle(session,order,p.telegram_payment_charge_id,message.from_user.id)
     await session.commit()
@@ -91,10 +98,20 @@ async def mirror(message: Message, session, studio):
     if message.chat.type!="channel":
         if message.sender_chat and message.sender_chat.id==chat:
             pass
+        elif message.sender_chat and message.is_automatic_forward:
+            # A VIP discussion group can receive the posts of its linked Telegram channel.
+            info=await studio.bot.get_chat(chat)
+            if info.linked_chat_id!=message.sender_chat.id:
+                raise SkipHandler()
+            if await scalar(session,"""SELECT c.id FROM channels c JOIN plan_channels p ON p.channel_id=c.id
+                WHERE p.plan_id=1 AND c.telegram_chat_id=:origin AND c.is_active""",origin=message.sender_chat.id):
+                raise SkipHandler()
         elif message.from_user and not message.from_user.is_bot:
             role=await get_role(session,message.from_user.id,studio.settings)
             if role not in (Role.OWNER,Role.ADMIN,Role.SUPERVISOR):
-                raise SkipHandler()
+                member=await studio.bot.get_chat_member(chat,message.from_user.id)
+                if member.status not in ("creator","administrator"):
+                    raise SkipHandler()
         else:
             raise SkipHandler()
     if message.text and message.text.startswith("/"):

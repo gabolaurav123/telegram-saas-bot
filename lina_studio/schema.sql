@@ -49,6 +49,9 @@ CREATE TABLE IF NOT EXISTS lina_web.briefs (
  kind text NOT NULL, body text NOT NULL, post bigint REFERENCES lina_web.posts, created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS lina_web.settings (key text PRIMARY KEY, value text NOT NULL);
+ALTER TABLE lina_web.orders ADD COLUMN IF NOT EXISTS checkout_ref text;
+INSERT INTO lina_web.settings(key,value) VALUES('plan_description','Treinta días de acceso al archivo privado de Lina, las publicaciones del club y el chat personal.')
+ ON CONFLICT(key) DO NOTHING;
 INSERT INTO lina_web.posts(slug,section,access,title,body,art) VALUES
  ('galeria-petalo','galeria','public','Pétalo','Un estudio de la luz en los bordes de una dalia.','petalo'),
  ('galeria-cristal','galeria','public','Cristal','Dos cerezas y el reflejo de una copa tallada.','cristal'),

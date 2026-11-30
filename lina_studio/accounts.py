@@ -39,7 +39,19 @@ async def new_session(db, uid, data=None):
 @endpoint("GET","home")
 async def home(request, db, studio, me):
     plan,_ = await pricing(db,studio)
-    return {"me":me, "plan":plan, "bot":studio.username}
+    cover=await row(db,"""SELECT p.id,p.title,p.art,p.media FROM lina_web.settings s JOIN lina_web.posts p ON s.value=CAST(p.id AS text)
+        LEFT JOIN lina_web.media m ON m.id=p.media WHERE s.key='cover' AND p.published AND p.access='public'
+        AND p.target IS NULL AND (m.mime LIKE 'image/%' OR p.media IS NULL AND p.art IS NOT NULL)""")
+    if cover:
+        cover["url"]=f"/studio-api/posts/{cover['id']}/media" if cover.pop("media") else None
+    return {"me":me, "plan":plan, "bot":studio.username,"cover":cover}
+
+
+@endpoint("GET","health")
+async def health(request, db, studio, me):
+    sources=await scalar(db,"""SELECT (SELECT count(*) FROM channels c JOIN plan_channels pc ON pc.channel_id=c.id WHERE pc.plan_id=1 AND c.is_active)
+        + (SELECT count(*) FROM groups g JOIN plan_groups pg ON pg.group_id=g.id WHERE pg.plan_id=1 AND g.is_active)""")
+    return {"ok":True,"vip_sources":sources}
 
 
 @endpoint("POST","register")
@@ -103,11 +115,32 @@ async def change_account(request, db, studio, me):
                 "Esta cuenta de Telegram está bloqueada.",403)
         await run(db,"UPDATE lina_web.accounts SET telegram_id=:tg WHERE id=:uid",tg=tg,uid=uid)
         await note(db,uid,"Tu cuenta de Telegram quedó vinculada.")
-    elif action in ("password","recovery"):
+    elif action in ("password","recovery","close"):
         await studio.limit(f"password:{uid}",10,600)
         old = string(data,"current",128,1,False)
         stored = await scalar(db,"SELECT password FROM lina_web.accounts WHERE id=:uid FOR UPDATE",uid=uid)
         require(hmac.compare_digest(stored,await password_hash(studio,old,stored.split("$")[0])), "Revisa tu contraseña actual.",403)
+        if action == "close":
+            require(not me["admin"] and data.get("confirm")==me["email"],"Confirma el correo de la cuenta que deseas cerrar.",403)
+            unresolved=await scalar(db,"SELECT id FROM lina_web.orders WHERE account=:uid AND state IN ('charging','review') LIMIT 1",uid=uid)
+            require(not unresolved,"Tu cuenta tiene pagos en proceso. Espera a que se resuelvan.",409)
+            await run(db,"UPDATE lina_web.orders SET state='cancelled' WHERE account=:uid AND state='open'",uid=uid)
+            await run(db,"DELETE FROM lina_web.sessions WHERE account=:uid",uid=uid)
+            for table in ("hearts","comments","notes","chats"):
+                await run(db,f"DELETE FROM lina_web.{table} WHERE account=:uid",uid=uid)
+            await run(db,"DELETE FROM lina_web.orders WHERE account=:uid AND state='cancelled' AND charge IS NULL AND proof IS NULL AND checkout_ref IS NULL",uid=uid)
+            has_history=await scalar(db,"""SELECT EXISTS(SELECT 1 FROM lina_web.orders WHERE account=:uid OR reviewer=:uid)
+                OR EXISTS(SELECT 1 FROM lina_web.posts WHERE target=:uid) OR EXISTS(SELECT 1 FROM lina_web.media WHERE owner=:uid)
+                OR EXISTS(SELECT 1 FROM lina_web.briefs WHERE account=:uid AND post IS NOT NULL)""",uid=uid)
+            await run(db,"DELETE FROM lina_web.briefs WHERE account=:uid AND post IS NULL",uid=uid)
+            if has_history:
+                await run(db,"""UPDATE lina_web.accounts SET blocked=true,email=:redacted,alias='Cuenta cerrada',password='',telegram_id=NULL,
+                    recovery=NULL WHERE id=:uid""",uid=uid,redacted=secrets.token_hex(24)+"@closed.invalid")
+            else:
+                await run(db,"DELETE FROM lina_web.accounts WHERE id=:uid",uid=uid)
+            result=answer({"ok":True})
+            result.del_cookie(COOKIE,path="/")
+            return result
         if action == "recovery":
             recovery = secrets.token_urlsafe(24)
             await run(db,"UPDATE lina_web.accounts SET recovery=:code WHERE id=:uid", code=digest(recovery),uid=uid)

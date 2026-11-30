@@ -117,6 +117,7 @@ class Studio:
         self.ready = False
         self.init_lock = asyncio.Lock()
         self.hash_slots = asyncio.Semaphore(2)
+        self.web_slots = asyncio.Semaphore(max(2, min(12, (settings.db_pool_size + settings.db_max_overflow) // 3)))
 
     async def initialize(self):
         if self.ready:
@@ -191,7 +192,7 @@ def install(app, factory, bot, settings, username):
                 if request.method not in ("GET","HEAD"):
                     require(request.headers.get("X-Lina-Action") == "1", "Solicitud no autorizada.", 403)
                 await studio.initialize()
-                async with factory.begin() as db:
+                async with studio.web_slots, factory.begin() as db:
                     actor = await identity(db, studio, request.cookies.get(COOKIE))
                     if level != "public":
                         require(actor, "Inicia sesión para continuar.", 401)

@@ -157,3 +157,13 @@ async def edit_plan(request,db,studio,actor):
     body=string(await payload(request),"description",2000,0)
     await run(db,"INSERT INTO lina_web.settings(key,value) VALUES('plan_description',:body) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",body=body)
     return {"ok":True}
+
+
+@endpoint("POST",r"admin/posts/{pid:\d+}/cover","admin")
+async def choose_cover(request,db,studio,actor):
+    post=await get_post(db,int(request.match_info["pid"]),actor)
+    require(post["published"] and not post["target"] and post["access"]=="public" and
+            ((post["mime"] or "").startswith("image/") or not post["media"] and post["art"]),
+            "La portada debe ser una fotografía publicada y pública.")
+    await run(db,"INSERT INTO lina_web.settings(key,value) VALUES('cover',:val) ON CONFLICT(key) DO UPDATE SET value=excluded.value",val=str(post["id"]))
+    return {"ok":True}
