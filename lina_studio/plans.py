@@ -1,13 +1,14 @@
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from .core import CENT, endpoint, payload, require, row, rows, run, scalar, string
+from .paypal import can_charge
 
 
 async def payment_options(db):
     bank=await scalar(db,"""SELECT pm.instructions FROM payment_methods pm JOIN plan_payment_methods link ON link.payment_method_id=pm.id
         WHERE link.plan_id=1 AND pm.is_active AND pm.provider='BANK_TRANSFER' ORDER BY pm.sort_order,pm.id LIMIT 1""")
-    app=await scalar(db,"SELECT id FROM lina_web.paypal_apps WHERE environment='live' AND enabled")
-    return {"bank":bank,"paypal":app}
+    app=await row(db,"SELECT id,secret_cipher FROM lina_web.paypal_apps WHERE environment='live' AND enabled")
+    return {"bank":bank,"paypal":app["id"] if can_charge(app) else None}
 
 
 async def catalog_plans(db,studio,manage=False,base=None):

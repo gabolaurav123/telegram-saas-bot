@@ -65,7 +65,7 @@ async def catalog(request,db,studio,actor):
         WHERE NOT p.removed AND (:all OR p.section=:section) AND (p.published OR :admin OR EXISTS(SELECT 1 FROM lina_web.orders o WHERE o.account=:uid AND o.post=p.id AND o.state='paid'))
         AND (p.target IS NULL OR p.target=:uid OR :admin) AND p.id<:cursor
         AND (p.section<>'vip' OR :vip OR :admin) ORDER BY p.id DESC LIMIT 31""",
-        uid=uid,section=section,all=section=="all",admin=admin,cursor=cursor,vip=bool(actor and (actor["vip"] or actor["admin"])))
+        uid=uid,section=section,all=section=="all",admin=admin,cursor=cursor,vip=bool(actor and actor["vip"]))
     return {"posts":[present(p,actor,studio,plan) for p in result[:30]],"next":result[29]["id"] if len(result)>30 else None}
 
 

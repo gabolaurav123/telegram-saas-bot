@@ -13,7 +13,15 @@ ORIGINS={"live":"https://api-m.paypal.com","sandbox":"https://api-m.sandbox.payp
 
 
 def website():
-    return os.environ.get("LINA_PUBLIC_URL","https://lina-caloff-web.seenode.app").rstrip("/")
+    address=(os.environ.get("LINA_PUBLIC_URL") or "https://lina-caloff-web.seenode.app").strip().rstrip("/")
+    try:
+        url=urlsplit(address)
+        valid=(url.scheme=="https" and url.hostname and url.username is None and url.password is None
+               and not url.path and not url.query and not url.fragment and (url.port is None or url.port>0))
+    except ValueError:
+        valid=False
+    require(valid,"Configura LINA_PUBLIC_URL con el origen HTTPS de la web en Seenode.",503)
+    return address
 
 
 def vault():
@@ -28,6 +36,30 @@ def reveal(app):
         return vault().decrypt(app["secret_cipher"].encode()).decode()
     except InvalidToken:
         raise Problem(503,"La credencial de PayPal necesita volver a guardarse en Ajustes.")
+
+
+def environment_status():
+    try:
+        vault()
+        encryption_ready=True
+    except Problem:
+        encryption_ready=False
+    try:
+        public_url=website()
+    except Problem:
+        public_url=None
+    return {"encryption_ready":encryption_ready,"public_url":public_url}
+
+
+def can_charge(app):
+    if not app:
+        return False
+    try:
+        website()
+        reveal(app)
+        return True
+    except Problem:
+        return False
 
 
 class Gateway:
@@ -74,9 +106,21 @@ def client(studio,app):
 
 @endpoint("GET","admin/settings/paypal","admin")
 async def settings_view(request,db,studio,actor):
-    configs=await rows(db,"""SELECT DISTINCT ON(environment) id,environment,client_id,webhook_id,enabled,verified_at
+    status=environment_status()
+    configs=await rows(db,"""SELECT DISTINCT ON(environment) id,environment,client_id,secret_cipher,webhook_id,enabled,verified_at
         FROM lina_web.paypal_apps ORDER BY environment,enabled DESC,verified_at DESC,id DESC""")
-    return {"apps":{c["environment"]:{**c,"has_secret":True,"webhook_url":f"{website()}/studio-api/paypal/events/{c['id']}"} for c in configs}}
+    apps={}
+    for config in configs:
+        try:
+            reveal(config)
+            usable=True
+        except Problem:
+            usable=False
+        config.pop("secret_cipher")
+        config["has_secret"]=usable
+        config["webhook_url"]=f"{status['public_url']}/studio-api/paypal/events/{config['id']}" if status["public_url"] else None
+        apps[config["environment"]]=config
+    return {"environment":status,"apps":apps}
 
 
 @endpoint("POST","admin/settings/paypal","admin")
@@ -89,6 +133,7 @@ async def settings_save(request,db,studio,actor):
     if data.get("action")=="disable":
         await run(db,"UPDATE lina_web.paypal_apps SET enabled=false WHERE environment=:env AND enabled",env=env)
         return {"ok":True}
+    website()
     cid=string(data,"client_id",200,4)
     require(re.fullmatch(r"[A-Za-z0-9_.-]+",cid),"Revisa el Client ID de PayPal.")
     old=await row(db,"SELECT * FROM lina_web.paypal_apps WHERE environment=:env AND client_id=:cid",env=env,cid=cid)
