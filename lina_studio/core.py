@@ -86,13 +86,13 @@ def string(data, key, limit, minimum=1, strip=True):
     return value
 
 
-async def payload(request):
+async def payload(request,maximum=16000):
     require(request.content_type == "application/json", "Se esperaba JSON.", 415)
-    require(request.content_length is None or request.content_length <= 16000, "Texto demasiado largo.", 413)
+    require(request.content_length is None or request.content_length <= maximum, "Texto demasiado largo.", 413)
     raw = bytearray()
     async for chunk in request.content.iter_chunked(4096):
         raw.extend(chunk)
-        require(len(raw) <= 16000, "Texto demasiado largo.", 413)
+        require(len(raw) <= maximum, "Texto demasiado largo.", 413)
     try:
         value = json.loads(raw)
     except (ValueError, UnicodeError):
@@ -195,17 +195,17 @@ async def note(db, uid, body):
 
 
 def install(app, factory, bot, settings, username):
-    from . import accounts, analytics, commerce, editorial, media, plans  # register route definitions
+    from . import accounts, analytics, commerce, editorial, media, paypal, plans  # register route definitions
     studio = Studio(factory, bot, settings, username)
     def wrap(handler, level):
         async def handle(request):
             try:
-                if request.method not in ("GET","HEAD"):
+                if request.method not in ("GET","HEAD") and level!="webhook":
                     require(request.headers.get("X-Lina-Action") == "1", "Solicitud no autorizada.", 403)
                 await studio.initialize()
                 async with studio.web_slots, factory.begin() as db:
                     actor = await identity(db, studio, request.cookies.get(COOKIE))
-                    if level != "public":
+                    if level not in ("public","webhook"):
                         require(actor, "Inicia sesión para continuar.", 401)
                     if level == "admin":
                         require(actor["admin"], "Acceso reservado a administración.", 403)

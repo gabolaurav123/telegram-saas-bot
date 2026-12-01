@@ -177,8 +177,9 @@ async def remove_post(request,db,studio,actor):
     deleted=await row(db,"UPDATE lina_web.posts SET removed=true,published=false WHERE id=:pid AND NOT removed RETURNING id,media",pid=pid)
     require(deleted,"Publicación inexistente.",404)
     await run(db,"DELETE FROM lina_web.settings WHERE key='cover' AND value=:pid",pid=str(pid))
-    await run(db,"UPDATE lina_web.orders SET state='cancelled' WHERE post=:pid AND state='open'",pid=pid)
-    retained=await scalar(db,"SELECT id FROM lina_web.orders WHERE post=:pid AND state IN ('paid','review','charging') LIMIT 1",pid=pid)
+    await run(db,"UPDATE lina_web.orders SET state='cancelled' WHERE post=:pid AND state='open' AND paypal_order IS NULL",pid=pid)
+    retained=await scalar(db,"""SELECT id FROM lina_web.orders WHERE post=:pid AND (state IN ('paid','review','charging')
+        OR state='open' AND paypal_order IS NOT NULL) LIMIT 1""",pid=pid)
     if not retained:
         await run(db,"UPDATE lina_web.posts SET media=NULL,art=NULL,tg_file=NULL,tg_type=NULL,tg_size=NULL,body='' WHERE id=:pid",pid=pid)
         await discard_unused_media(db,deleted["media"])

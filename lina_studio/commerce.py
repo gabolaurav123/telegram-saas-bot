@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from .core import TG_EXPIRY, amount_for, endpoint, note, payload, pricing, require, row, rows, run, scalar
 from .editorial import get_post
-from .plans import display_plan, paypal_url
+from .plans import display_plan
 
 
 async def recompute_expiry(db,uid):
@@ -33,8 +33,9 @@ async def settle(db,order,charge=None,payer=None,reviewer=None):
 
 def order_output(order,payments):
     result={key:order[key] for key in ("id","title","method","state","mxn","usd","stars","invoice_url","post","created_at")}
-    if order["method"] in ("bank","paypal") and order["state"]=="open":
-        instructions=order["pay_instructions"] or payments.get(order["method"]) or ""
+    result["paypal_api"]=bool(order["paypal_app"])
+    if (order["method"]=="bank" or order["method"]=="paypal" and not order["paypal_app"]) and order["state"]=="open":
+        instructions=order["pay_instructions"] or (payments.get("bank") if order["method"]=="bank" else "") or ""
         result["instructions"]=html.unescape(re.sub(r"<[^>]{1,100}>","",instructions))
     return result
 
@@ -72,13 +73,12 @@ async def checkout(request,db,studio,actor):
         require(not await scalar(db,"SELECT id FROM lina_web.orders WHERE account=:uid AND post=:pid AND state='paid'",uid=uid,pid=pid),
                 "Este contenido ya está en tu biblioteca.",409)
     invoice="linaw:"+secrets.token_urlsafe(24) if method=="stars" else None
-    order=await row(db,"""INSERT INTO lina_web.orders(account,post,plan_id,title,days,mxn,usd,stars,method,invoice,pay_instructions)
-        VALUES(:uid,:pid,:plan,:title,:days,:mxn,:usd,:stars,:method,:invoice,:instructions) RETURNING *""",
-        uid=uid,pid=pid,plan=plan_id,title=title,days=days,mxn=mxn,usd=usd,stars=stars,method=method,invoice=invoice,instructions=payments.get(method))
+    order=await row(db,"""INSERT INTO lina_web.orders(account,post,plan_id,title,days,mxn,usd,stars,method,invoice,pay_instructions,paypal_app)
+        VALUES(:uid,:pid,:plan,:title,:days,:mxn,:usd,:stars,:method,:invoice,:instructions,:app) RETURNING *""",
+        uid=uid,pid=pid,plan=plan_id,title=title,days=days,mxn=mxn,usd=usd,stars=stars,method=method,invoice=invoice,
+        instructions=payments["bank"] if method=="bank" else None,app=payments["paypal"] if method=="paypal" else None)
     if method=="stars":
         order["invoice_url"]=f"https://t.me/{studio.username}?start=webpay_"+invoice.split(":",1)[1]
-    elif method=="paypal":
-        order["invoice_url"]=paypal_url(payments["paypal"],order)
     if order["invoice_url"]:
         await run(db,"UPDATE lina_web.orders SET invoice_url=:url WHERE id=:oid",url=order["invoice_url"],oid=order["id"])
     return order_output(order,payments)
@@ -94,6 +94,12 @@ async def order_detail(request,db,studio,actor):
 
 @endpoint("POST",r"orders/{oid:\d+}/cancel","user")
 async def cancel(request,db,studio,actor):
+    from .paypal import safe_to_cancel
+    order=await row(db,"SELECT * FROM lina_web.orders WHERE id=:id AND account=:uid AND state='open' FOR UPDATE",
+                    id=int(request.match_info["oid"]),uid=actor["id"])
+    require(order,"La compra ya está en revisión o fue cerrada.",409)
+    if order["paypal_app"]:
+        await safe_to_cancel(db,studio,order)
     oid=await scalar(db,"UPDATE lina_web.orders SET state='cancelled' WHERE id=:oid AND account=:uid AND state='open' RETURNING id",
                      oid=int(request.match_info["oid"]),uid=actor["id"])
     require(oid,"La compra ya está en revisión o fue cerrada.",409)

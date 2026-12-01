@@ -159,6 +159,9 @@ async def change_account(request, db, studio, me):
             require(not me["admin"] and confirmed==me[contact],"Confirma el dato con el que registraste tu cuenta.",403)
             unresolved=await scalar(db,"SELECT id FROM lina_web.orders WHERE account=:uid AND state IN ('charging','review') LIMIT 1",uid=uid)
             require(not unresolved,"Tu cuenta tiene pagos en proceso. Espera a que se resuelvan.",409)
+            from .paypal import safe_to_cancel
+            for order in await rows(db,"SELECT * FROM lina_web.orders WHERE account=:uid AND state='open' AND paypal_order IS NOT NULL FOR UPDATE",uid=uid):
+                await safe_to_cancel(db,studio,order)
             await run(db,"UPDATE lina_web.orders SET state='cancelled' WHERE account=:uid AND state='open'",uid=uid)
             await run(db,"DELETE FROM lina_web.sessions WHERE account=:uid",uid=uid)
             for table in ("hearts","comments","notes","chats"):

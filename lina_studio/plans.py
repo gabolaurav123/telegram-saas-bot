@@ -1,52 +1,13 @@
-import html
-import re
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from urllib.parse import urlencode
 
 from .core import CENT, endpoint, payload, require, row, rows, run, scalar, string
 
 
-def paypal_recipient(value):
-    """Only accept PayPal merchant identifiers, never an arbitrary checkout URL."""
-    value = html.unescape(str(value or "")).strip()
-    profile = re.search(r"(?<![\w./@-])(?:https?://)?(?:www\.)?(?:paypal\.me/|paypal\.com/paypalme/)([a-z0-9_-]{2,64})(?=[/?#\s<>'\".,)]|$)", value, re.I)
-    if profile:
-        return "https://paypal.me/" + profile.group(1)
-    mail = re.search(r"(?<![\w.+-])([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,24})\b", value, re.I)
-    return mail.group(1) if mail else None
-
-
 async def payment_options(db):
-    methods = await rows(db, """SELECT pm.provider,pm.instructions,pm.account_data,t.message_template,pm.id
-        FROM plan_payment_methods link JOIN payment_methods pm ON pm.id=link.payment_method_id
-        LEFT JOIN plan_payment_messages t ON t.plan_id=link.plan_id AND t.payment_method_id=pm.id
-        WHERE link.plan_id=1 AND pm.is_active AND pm.provider IN ('BANK_TRANSFER','PAYPAL')
-        ORDER BY pm.sort_order,pm.id""")
-    bank = next((m["instructions"] for m in methods if m["provider"]=="BANK_TRANSFER" and m["instructions"]), None)
-    receiver = None
-    for method in (m for m in methods if m["provider"]=="PAYPAL"):
-        account = method["account_data"] or {}
-        fields = [account.get(k) for k in ("paypal_me","payment_url","paypal_email","email","recipient","url","link")] if isinstance(account,dict) else []
-        for field in [*fields, method["message_template"], method["instructions"]]:
-            receiver = paypal_recipient(field)
-            if receiver:
-                break
-        if not receiver:
-            alternatives = await rows(db,"SELECT message_template FROM plan_payment_messages WHERE payment_method_id=:mid",mid=method["id"])
-            choices = {destination for item in alternatives if (destination:=paypal_recipient(item["message_template"]))}
-            receiver = choices.pop() if len(choices)==1 else None
-        if receiver:
-            break
-    configured = await scalar(db,"SELECT value FROM lina_web.settings WHERE key='paypal_recipient'")
-    return {"bank":bank,"paypal":receiver or paypal_recipient(configured)}
-
-
-def paypal_url(receiver,order):
-    if receiver.startswith("https://paypal.me/"):
-        return f"{receiver}/{order['usd']:.2f}USD"
-    return "https://www.paypal.com/cgi-bin/webscr?" + urlencode({
-        "cmd":"_xclick","business":receiver,"amount":f"{order['usd']:.2f}","currency_code":"USD",
-        "item_name":order["title"],"invoice":f"LC-WEB-{order['id']}","no_shipping":1})
+    bank=await scalar(db,"""SELECT pm.instructions FROM payment_methods pm JOIN plan_payment_methods link ON link.payment_method_id=pm.id
+        WHERE link.plan_id=1 AND pm.is_active AND pm.provider='BANK_TRANSFER' ORDER BY pm.sort_order,pm.id LIMIT 1""")
+    app=await scalar(db,"SELECT id FROM lina_web.paypal_apps WHERE environment='live' AND enabled")
+    return {"bank":bank,"paypal":app}
 
 
 async def catalog_plans(db,studio,manage=False,base=None):
@@ -71,17 +32,7 @@ def display_plan(item,base,studio):
 
 @endpoint("GET","admin/plans","admin")
 async def list_admin(request,db,studio,actor):
-    payments=await payment_options(db)
-    return {"plans":await catalog_plans(db,studio,True),"paypal":payments["paypal"]}
-
-
-@endpoint("POST","admin/paypal","admin")
-async def set_paypal(request,db,studio,actor):
-    value=string(await payload(request),"recipient",254,0)
-    recipient=paypal_recipient(value)
-    require(not value or recipient and (value.casefold()==recipient.casefold() or value.rstrip("/").casefold()==recipient.casefold()),"Escribe un correo de PayPal o el enlace https://paypal.me/ de tu cuenta.")
-    await run(db,"INSERT INTO lina_web.settings(key,value) VALUES('paypal_recipient',:val) ON CONFLICT(key) DO UPDATE SET value=excluded.value",val=recipient or "")
-    return {"ok":True}
+    return {"plans":await catalog_plans(db,studio,True)}
 
 
 def number(data,key,maximum,whole=False):
