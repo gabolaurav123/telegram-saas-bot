@@ -3,10 +3,9 @@ import re
 import secrets
 from datetime import timedelta
 
-from aiogram.types import LabeledPrice
-
 from .core import TG_EXPIRY, amount_for, endpoint, note, payload, pricing, require, row, rows, run, scalar
 from .editorial import get_post
+from .plans import display_plan, paypal_url
 
 
 async def recompute_expiry(db,uid):
@@ -32,10 +31,11 @@ async def settle(db,order,charge=None,payer=None,reviewer=None):
     await note(db,uid,"Pago confirmado. Ya tienes acceso a "+order["title"]+".")
 
 
-def order_output(order,bank):
+def order_output(order,payments):
     result={key:order[key] for key in ("id","title","method","state","mxn","usd","stars","invoice_url","post","created_at")}
-    if bank and order["method"]=="bank" and order["state"]=="open":
-        result["instructions"]=html.unescape(re.sub(r"<[^>]{1,100}>","",bank))
+    if order["method"] in ("bank","paypal") and order["state"]=="open":
+        instructions=order["pay_instructions"] or payments.get(order["method"]) or ""
+        result["instructions"]=html.unescape(re.sub(r"<[^>]{1,100}>","",instructions))
     return result
 
 
@@ -44,46 +44,52 @@ async def checkout(request,db,studio,actor):
     data=await payload(request)
     uid=actor["id"]
     await studio.limit(f"orders:{uid}",24,600)
-    plan,bank=await pricing(db,studio)
+    plan,payments=await pricing(db,studio)
     method=data.get("method")
-    require(method in ("bank","stars"),"Elige un método de pago.")
-    require(method!="bank" or bank,"La transferencia está desactivada.")
+    require(method in ("bank","stars","paypal"),"Elige un método de pago.")
+    require(method=="stars" or payments.get(method),"Este método de pago aún no está disponible.")
     require(method!="stars" or plan["stars_enabled"],"Los pagos con Estrellas están desactivados.")
-    require(method!="stars" or actor["telegram_id"],"Vincula Telegram en Mi cuenta para pagar con Estrellas.",409)
-    pid=int(data.get("post") or 0) or None
+    pid=data.get("post") or None
+    plan_id=data.get("plan") or (None if pid else 1)
+    require((pid is None or type(pid) is int and 0<pid<2**63) and (plan_id is None or type(plan_id) is int and 0<plan_id<2**63) and not (pid and plan_id),"Producto no válido.")
     if pid:
         post=await get_post(db,pid,actor)
         require(post["published"] and post["access"]=="paid" and not post["owned"],"Este contenido ya está en tu biblioteca o no está a la venta.",409)
         title,days=post["title"],0
         mxn,usd,stars=amount_for(post["mxn"],studio,plan)
     else:
+        selected=await row(db,"SELECT * FROM lina_web.plans WHERE id=:pid AND active AND NOT archived FOR SHARE",pid=plan_id)
+        require(selected,"Este plan ya no está en venta.",404)
+        plan=display_plan(selected,plan,studio)
         title,days,mxn,usd,stars=plan["name"],plan["days"],plan["mxn"],plan["usd"],plan["stars"]
     await run(db,"SELECT id FROM lina_web.accounts WHERE id=:uid FOR UPDATE",uid=uid)
     existing=await row(db,"""SELECT * FROM lina_web.orders WHERE account=:uid AND COALESCE(post,0)=:pid
-        AND state IN ('open','review','charging') ORDER BY id LIMIT 1 FOR UPDATE""",uid=uid,pid=pid or 0)
+        AND COALESCE(plan_id,1)=:plan AND state IN ('open','review','charging') ORDER BY id LIMIT 1 FOR UPDATE""",uid=uid,pid=pid or 0,plan=plan_id or 1)
     if existing:
         require(existing["method"]==method,"Tienes una compra abierta con otro método. Puedes verla o cancelarla en Mi cuenta.",409)
-        return order_output(existing,bank)
+        return order_output(existing,payments)
     if pid:
         require(not await scalar(db,"SELECT id FROM lina_web.orders WHERE account=:uid AND post=:pid AND state='paid'",uid=uid,pid=pid),
                 "Este contenido ya está en tu biblioteca.",409)
     invoice="linaw:"+secrets.token_urlsafe(24) if method=="stars" else None
-    order=await row(db,"""INSERT INTO lina_web.orders(account,post,title,days,mxn,usd,stars,method,invoice)
-        VALUES(:uid,:pid,:title,:days,:mxn,:usd,:stars,:method,:invoice) RETURNING *""",uid=uid,pid=pid,title=title,days=days,
-        mxn=mxn,usd=usd,stars=stars,method=method,invoice=invoice)
+    order=await row(db,"""INSERT INTO lina_web.orders(account,post,plan_id,title,days,mxn,usd,stars,method,invoice,pay_instructions)
+        VALUES(:uid,:pid,:plan,:title,:days,:mxn,:usd,:stars,:method,:invoice,:instructions) RETURNING *""",
+        uid=uid,pid=pid,plan=plan_id,title=title,days=days,mxn=mxn,usd=usd,stars=stars,method=method,invoice=invoice,instructions=payments.get(method))
     if method=="stars":
-        order["invoice_url"]=await studio.bot.create_invoice_link(title=title[:32],description=("Lina Caloff · "+title)[:255],
-            payload=invoice,currency="XTR",prices=[LabeledPrice(label=title[:32],amount=stars)],provider_token="")
+        order["invoice_url"]=f"https://t.me/{studio.username}?start=webpay_"+invoice.split(":",1)[1]
+    elif method=="paypal":
+        order["invoice_url"]=paypal_url(payments["paypal"],order)
+    if order["invoice_url"]:
         await run(db,"UPDATE lina_web.orders SET invoice_url=:url WHERE id=:oid",url=order["invoice_url"],oid=order["id"])
-    return order_output(order,bank)
+    return order_output(order,payments)
 
 
 @endpoint("GET",r"orders/{oid:\d+}","user")
 async def order_detail(request,db,studio,actor):
     order=await row(db,"SELECT * FROM lina_web.orders WHERE id=:oid AND account=:uid",oid=int(request.match_info["oid"]),uid=actor["id"])
     require(order,"Compra inexistente.",404)
-    _,bank=await pricing(db,studio)
-    return order_output(order,bank)
+    from .plans import payment_options
+    return order_output(order,await payment_options(db))
 
 
 @endpoint("POST",r"orders/{oid:\d+}/cancel","user")
@@ -98,7 +104,7 @@ async def cancel(request,db,studio,actor):
 async def review(request,db,studio,actor):
     data=await payload(request)
     order=await row(db,"SELECT * FROM lina_web.orders WHERE id=:oid FOR UPDATE",oid=int(request.match_info["oid"]))
-    require(order and order["method"]=="bank" and order["state"]=="review" and order["proof"],"El pago ya fue revisado o falta el comprobante.",409)
+    require(order and order["method"] in ("bank","paypal") and order["state"]=="review" and order["proof"],"El pago ya fue revisado o falta el comprobante.",409)
     if data.get("action")=="approve":
         await settle(db,order,reviewer=actor["id"])
     else:

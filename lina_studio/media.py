@@ -62,13 +62,13 @@ async def upload(request,db,studio,actor):
 async def proof(request,db,studio,actor):
     require(not request.content_length or request.content_length<=MAX_PROOF,"El comprobante supera 6 MB.",413)
     uid=actor["id"]
-    order=await row(db,"SELECT id FROM lina_web.orders WHERE id=:oid AND account=:uid AND method='bank' AND state='open' FOR UPDATE",
+    order=await row(db,"SELECT id FROM lina_web.orders WHERE id=:oid AND account=:uid AND method IN ('bank','paypal') AND state='open' FOR UPDATE",
                     uid=uid,oid=int(request.match_info["oid"]))
     require(order,"Este pedido ya no acepta comprobantes.",409)
     await studio.limit(f"proof:{uid}",10,600)
     mid=await store_stream(db,request.content,uid,"proof",MAX_PROOF)
     await run(db,"UPDATE lina_web.orders SET proof=:mid,state='review' WHERE id=:oid",mid=mid,oid=order["id"])
-    await note(db,uid,"Recibimos tu comprobante. Te avisaremos cuando se revise la transferencia.")
+    await note(db,uid,"Recibimos tu comprobante. Te avisaremos cuando se revise el pago.")
     return {"ok":True}
 
 

@@ -2,7 +2,7 @@ import secrets
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message, PreCheckoutQuery
+from aiogram.types import LabeledPrice, Message, PreCheckoutQuery
 from aiogram.dispatcher.event.bases import SkipHandler
 
 from app.models.enums import Role
@@ -24,7 +24,7 @@ async def website_code(message: Message, session, studio):
     await run(session,"""INSERT INTO lina_web.codes(telegram_id,token,expires) VALUES(:tg,:token,now()+interval '5 minutes')
         ON CONFLICT(telegram_id) DO UPDATE SET token=excluded.token,expires=excluded.expires""",tg=tg,token=digest(code))
     await session.commit()
-    await message.answer("Tu código para la web de Lina Caloff es <code>"+code+"</code>.\n"
+    await message.answer("Tu código para la web de Lina Calof es <code>"+code+"</code>.\n"
                          "Caduca en 5 minutos. Escríbelo únicamente en Mi cuenta de la web y mantenlo en privado.",protect_content=True)
 
 
@@ -32,18 +32,18 @@ async def website_code(message: Message, session, studio):
 async def precheckout(query: PreCheckoutQuery, session, studio):
     await studio.initialize()
     item=await row(session,"""SELECT o.id,o.stars,o.state,o.checkout_ref,o.reviewed_at<now()-interval '15 minutes' AS stale,
-        a.telegram_id,a.blocked,p.published,
-        EXISTS(SELECT 1 FROM users u WHERE u.telegram_id=a.telegram_id AND u.status IN ('BANNED','SUSPENDED')) AS tg_blocked
+        COALESCE(o.payer,a.telegram_id) AS expected_payer,a.blocked,p.published,
+        EXISTS(SELECT 1 FROM users u WHERE u.telegram_id=:tg AND u.status IN ('BANNED','SUSPENDED')) AS tg_blocked
         FROM lina_web.orders o JOIN lina_web.accounts a ON a.id=o.account LEFT JOIN lina_web.posts p ON p.id=o.post
-        WHERE o.invoice=:payload FOR UPDATE OF o""",payload=query.invoice_payload)
+        WHERE o.invoice=:payload AND o.method='stars' FOR UPDATE OF o""",payload=query.invoice_payload,tg=query.from_user.id)
     ok=bool(item and (item["state"]=="open" or item["state"]=="charging" and (item["checkout_ref"]==query.id or item["stale"]))
             and not item["blocked"] and not item["tg_blocked"] and
-            item["published"] is not False and item["telegram_id"]==query.from_user.id and
+            item["published"] is not False and item["expected_payer"]==query.from_user.id and
             query.currency=="XTR" and query.total_amount==item["stars"])
     if ok:
         await run(session,"UPDATE lina_web.orders SET state='charging',reviewed_at=now(),checkout_ref=:ref WHERE id=:oid",oid=item["id"],ref=query.id)
         await session.commit()
-    await query.answer(ok=ok,error_message=None if ok else "Revisa la cuenta vinculada y abre la compra desde la web de Lina Caloff.")
+    await query.answer(ok=ok,error_message=None if ok else "Abre el pedido desde la web de Lina Calof con la cuenta de Telegram que inició el pago.")
 
 
 @router.message(F.successful_payment.invoice_payload.startswith("linaw:"))
@@ -53,7 +53,10 @@ async def success(message: Message, session, studio):
     order=await row(session,"""SELECT o.*,a.telegram_id FROM lina_web.orders o JOIN lina_web.accounts a ON a.id=o.account
         WHERE o.invoice=:payload FOR UPDATE OF o""",payload=p.invoice_payload)
     if (not order or p.currency!="XTR" or p.total_amount!=order["stars"]
-            or message.from_user.id!=order["telegram_id"]):
+            or message.from_user.id!=(order["payer"] or order["telegram_id"])):
+        return
+    if order["state"] in ("cancelled","rejected"):
+        await studio.bot.refund_star_payment(user_id=message.from_user.id,telegram_payment_charge_id=p.telegram_payment_charge_id)
         return
     if order["state"] in ("paid","refunded") and order["charge"]!=p.telegram_payment_charge_id:
         await studio.bot.refund_star_payment(user_id=message.from_user.id,telegram_payment_charge_id=p.telegram_payment_charge_id)
@@ -62,7 +65,28 @@ async def success(message: Message, session, studio):
         return
     await settle(session,order,p.telegram_payment_charge_id,message.from_user.id)
     await session.commit()
-    await message.answer("Pago recibido. Tu compra ya está disponible en Mi cuenta en la web de Lina Caloff.")
+    await message.answer("Pago recibido. Tu compra ya está disponible en Mi cuenta en la web de Lina Calof.")
+
+
+@router.message(CommandStart(deep_link=True,magic=F.args.startswith("webpay_")),F.chat.type=="private")
+async def web_invoice(message: Message,command,session,studio):
+    await studio.initialize()
+    tg=message.from_user.id
+    await studio.limit(f"web-invoice:{tg}",16,600)
+    token=command.args.removeprefix("webpay_")
+    item=await row(session,"""SELECT o.*,a.blocked,a.telegram_id,p.published,
+        EXISTS(SELECT 1 FROM users u WHERE u.telegram_id=:tg AND u.status IN ('BANNED','SUSPENDED')) AS tg_blocked
+        FROM lina_web.orders o JOIN lina_web.accounts a ON a.id=o.account LEFT JOIN lina_web.posts p ON p.id=o.post
+        WHERE o.invoice=:invoice AND o.method='stars' FOR UPDATE OF o""",invoice="linaw:"+token,tg=tg)
+    if (not item or item["state"] not in ("open","charging") or item["blocked"] or item["tg_blocked"] or
+            item["published"] is False or item["telegram_id"] not in (None,tg) or item["payer"] not in (None,tg)):
+        await message.answer("Este pedido no está disponible para esta cuenta. Abre tu pedido desde la web de Lina Calof.")
+        return
+    await run(session,"UPDATE lina_web.orders SET payer=:tg WHERE id=:oid",tg=tg,oid=item["id"])
+    await session.commit()
+    await studio.bot.send_invoice(chat_id=tg,title=item["title"][:32],description=("Lina Calof · "+item["title"])[:255],
+        payload=item["invoice"],currency="XTR",prices=[LabeledPrice(label=item["title"][:32],amount=item["stars"])],
+        provider_token="",start_parameter="webpay_"+token,protect_content=True)
 
 
 @router.message(F.refunded_payment.invoice_payload.startswith("linaw:"))
@@ -133,7 +157,7 @@ async def mirror(message: Message, session, studio):
         VALUES('vip','vip',:title,:body,:chat,:mid,:file,:mime,:size,:created)
         ON CONFLICT(tg_chat,tg_message) DO UPDATE SET title=excluded.title,body=excluded.body,
         media=CASE WHEN lina_web.posts.tg_file IS DISTINCT FROM excluded.tg_file THEN NULL ELSE lina_web.posts.media END,
-        tg_file=excluded.tg_file,tg_type=excluded.tg_type,tg_size=excluded.tg_size""",title=title,body=body,chat=chat,mid=message.message_id,
+        tg_file=excluded.tg_file,tg_type=excluded.tg_type,tg_size=excluded.tg_size WHERE NOT lina_web.posts.removed""",title=title,body=body,chat=chat,mid=message.message_id,
         file=asset.file_id if asset else None,mime=mime,size=asset.file_size if asset else None,created=message.date)
     # Group updates should remain available to the existing management routers.
     if message.chat.type!="channel":

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
+import os
 import re
 import secrets
 from datetime import date, datetime
@@ -149,15 +151,24 @@ class Studio:
 async def identity(db, studio, token):
     if not token or len(token) > 100:
         return None
-    account = await row(db, f"""SELECT a.id,a.alias,a.email,a.telegram_id,{EXPIRY} AS vip_until
+    account = await row(db, f"""SELECT a.id,a.alias,a.email,a.phone,a.telegram_id,a.staff,s.staff_version,{EXPIRY} AS vip_until
         FROM lina_web.accounts a JOIN lina_web.sessions s ON s.account=a.id
         WHERE s.token=:token AND s.expires>now() AND NOT a.blocked
         AND NOT EXISTS (SELECT 1 FROM users u WHERE u.telegram_id=a.telegram_id AND u.status IN ('BANNED','SUSPENDED'))""", token=digest(token))
     if account:
+        stamp=account.pop("staff_version")
+        if account["staff"] and (not stamp or not staff_version() or not hmac.compare_digest(stamp,staff_version())):
+            return None
         role = await get_role(db, account["telegram_id"], studio.settings) if account["telegram_id"] else None
-        account["admin"] = role in (Role.OWNER, Role.ADMIN, Role.SUPERVISOR)
+        account["admin"] = account["staff"] or role in (Role.OWNER, Role.ADMIN, Role.SUPERVISOR)
         account["vip"] = bool(account["vip_until"])
     return account
+
+
+def staff_version():
+    user=os.environ.get("LINA_ADMIN_USER","")
+    password=os.environ.get("LINA_ADMIN_PASSWORD","")
+    return hmac.new(password.encode(),("staff-session-v1:"+user).encode(),"sha256").hexdigest() if user and password else None
 
 
 async def pricing(db, studio):
@@ -165,11 +176,11 @@ async def pricing(db, studio):
     require(plan is not None and plan.currency == "MXN", "El plan mensual necesita configuración.", 503)
     rate = plan_price_to_stars(plan, studio.settings)
     override = await scalar(db, "SELECT value FROM lina_web.settings WHERE key='plan_description'")
-    bank = await scalar(db, """SELECT pm.instructions FROM payment_methods pm JOIN plan_payment_methods m ON m.payment_method_id=pm.id
-        WHERE m.plan_id=:plan AND pm.is_active AND pm.provider='BANK_TRANSFER' ORDER BY pm.sort_order,pm.id LIMIT 1""", plan=PLAN_ID)
+    from .plans import payment_options
+    payments=await payment_options(db)
     return {"name":"Un mes VIP","days":plan.duration_days,"mxn":plan.price,"usd":rate.usd_amount,
             "stars":rate.stars_amount,"description":override if override is not None else (plan.description or ""),
-            "bank":bool(bank),"stars_enabled":studio.settings.telegram_stars_enabled}, bank
+            "bank":bool(payments["bank"]),"paypal":bool(payments["paypal"]),"stars_enabled":studio.settings.telegram_stars_enabled}, payments
 
 
 def amount_for(mxn, studio, monthly):
@@ -184,7 +195,7 @@ async def note(db, uid, body):
 
 
 def install(app, factory, bot, settings, username):
-    from . import accounts, commerce, editorial, media  # register route definitions
+    from . import accounts, analytics, commerce, editorial, media, plans  # register route definitions
     studio = Studio(factory, bot, settings, username)
     def wrap(handler, level):
         async def handle(request):
