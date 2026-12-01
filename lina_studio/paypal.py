@@ -220,6 +220,10 @@ async def reconcile(db,studio,order,app):
         data=await gateway.call("GET",path)
         unit=get_unit(data)
         if data.get("status")=="APPROVED" and order["state"]!="paid":
+            if order["telegram_access"]:
+                from .invites import assign
+                await run(db,"SELECT id FROM lina_web.accounts WHERE id=:uid FOR UPDATE",uid=order["account"])
+                require(await assign(db,order["id"],paid=False),"Las invitaciones se agotaron antes del cobro. Vuelve a consultar tu pedido cuando haya disponibilidad.",409)
             # If the capture was already accepted but the response was lost, read the same order again.
             await gateway.call("POST",path+"/capture",{},key="LC-capture-"+str(order["id"]),allow=(422,))
             data=await gateway.call("GET",path)

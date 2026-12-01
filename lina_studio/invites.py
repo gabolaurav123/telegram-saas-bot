@@ -12,7 +12,7 @@ VALID = """NOT g.is_used AND NOT g.join_confirmed AND g.revoked_at IS NULL AND g
     AND EXISTS(SELECT 1 FROM plan_channels pc WHERE pc.plan_id=1 AND pc.channel_id=c.id)"""
 FREE = """i.retired_at IS NULL AND i.delivered_at IS NULL AND (i.order_id IS NULL OR EXISTS(
     SELECT 1 FROM lina_web.orders held WHERE held.id=i.order_id AND (held.state IN ('cancelled','rejected','refunded')
-    OR (held.state='open' AND held.paypal_order IS NULL AND i.reserved_at<now()-interval '24 hours'))))"""
+    OR (held.state='open' AND i.reserved_at<now()-interval '24 hours'))))"""
 INVITE = re.compile(r"https://(?:t\.me|telegram\.me)/(?:\+|joinchat/)([A-Za-z0-9_-]{1,128})")
 CHANNEL_SETTING = "telegram_invite_channel"
 
@@ -94,7 +94,7 @@ async def inventory(request,db,studio,actor):
 async def import_invites(request,db,studio,actor):
     text=(await payload(request,maximum=65536)).get("links")
     require(isinstance(text,str),"Pega las invitaciones del bot.")
-    urls=re.findall(r"https?://[^\s<>]+",text)
+    urls=[entry.rstrip(".)]") for entry in re.findall(r"""https?://[^\s<>"',;]+""",text)]
     require(0<len(urls)<=500,"Pega entre 1 y 500 enlaces del bot.")
     parsed=[INVITE.fullmatch(url) for url in urls]
     require(all(parsed),"Hay un enlace con formato incorrecto. Pega el mensaje de /addmember o una invitación por línea.")

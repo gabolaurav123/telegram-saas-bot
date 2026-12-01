@@ -1,6 +1,6 @@
 import logging
 
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 
 from .core import row, rows, run, scalar
 
@@ -52,7 +52,11 @@ async def expire_deliveries(db,bot):
                 continue
         try:
             if item["usable"] and not item["revoked_at"]:
-                await bot.revoke_chat_invite_link(item["telegram_chat_id"],item["invite_link"])
+                try:
+                    await bot.revoke_chat_invite_link(item["telegram_chat_id"],item["invite_link"])
+                except TelegramBadRequest as exc:
+                    if not any(reason in exc.message.lower() for reason in ("invite_hash_expired","invite_hash_invalid","already revoked")):
+                        raise
                 await run(db,"UPDATE generated_invite_links SET revoked_at=now(),revoked_reason='web_access_ended' WHERE id=:lid",lid=lid)
             if item["join_confirmed"] and item["telegram_id"] and item["user_status"]=="ACTIVE":
                 member=await bot.get_chat_member(item["telegram_chat_id"],item["telegram_id"])
