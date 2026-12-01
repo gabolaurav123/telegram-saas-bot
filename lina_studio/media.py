@@ -33,7 +33,7 @@ async def store_stream(db,reader,owner,purpose,maximum):
             break
         first+=more
     mime=detect(first)
-    require(mime and (purpose!="proof" or mime.startswith("image/")),"Archivo no compatible. Usa JPG, PNG, WebP o un video MP4/WebM.",415)
+    require(mime and (purpose not in ("proof","preview") or mime.startswith("image/")),"Archivo no compatible. Usa JPG, PNG o WebP para las imágenes.",415)
     mid=await scalar(db,"INSERT INTO lina_web.media(owner,purpose,mime) VALUES(:uid,:purpose,:mime) RETURNING id",uid=owner,purpose=purpose,mime=mime)
     start=0
     chunk=bytearray(first)
@@ -53,8 +53,11 @@ async def store_stream(db,reader,owner,purpose,maximum):
 
 @endpoint("POST","admin/upload","admin")
 async def upload(request,db,studio,actor):
-    require(not request.content_length or request.content_length<=MAX_POST,"El archivo supera 64 MB.",413)
-    mid=await store_stream(db,request.content,actor["id"],"post",MAX_POST)
+    purpose=request.query.get("purpose","post")
+    require(purpose in ("post","preview"),"Uso de archivo inválido.")
+    limit=MAX_PROOF if purpose=="preview" else MAX_POST
+    require(not request.content_length or request.content_length<=limit,"El archivo supera el tamaño permitido.",413)
+    mid=await store_stream(db,request.content,actor["id"],purpose,limit)
     return {"media":mid}
 
 
@@ -87,10 +90,15 @@ def byte_range(header,size):
 
 
 @endpoint("GET",r"posts/{pid:\d+}/media")
+@endpoint("GET",r"posts/{pid:\d+}/{preview:preview}")
 @endpoint("GET",r"admin/orders/{oid:\d+}/proof","admin")
 async def serve(request,db,studio,actor):
     if "oid" in request.match_info:
         mid=await scalar(db,"SELECT proof FROM lina_web.orders WHERE id=:oid",oid=int(request.match_info["oid"]))
+    elif "preview" in request.match_info:
+        post=await get_post(db,int(request.match_info["pid"]),actor)
+        require(not post["removed"] and (post["published"] or actor and actor["admin"]),"Vista previa no disponible.",404)
+        mid=post["preview_media"]
     else:
         post=await get_post(db,int(request.match_info["pid"]),actor)
         require(can_view(post,actor),"Desbloquea el contenido para verlo.",403)

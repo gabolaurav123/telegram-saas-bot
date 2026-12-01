@@ -53,6 +53,7 @@ async def new_session(db, uid, data=None, staff_stamp=None):
 
 @endpoint("GET","home")
 async def home(request, db, studio, me):
+    from .invites import available
     base,payments=await pricing(db,studio)
     plans=await catalog_plans(db,studio,base=base)
     cover=await row(db,"""SELECT p.id,p.title,p.art,p.media FROM lina_web.settings s JOIN lina_web.posts p ON s.value=CAST(p.id AS text)
@@ -60,7 +61,7 @@ async def home(request, db, studio, me):
         AND p.target IS NULL AND m.mime LIKE 'image/%'""")
     if cover:
         cover["url"]=f"/studio-api/posts/{cover['id']}/media" if cover.pop("media") else None
-    return {"me":me,"plan":next((p for p in plans if p["id"]==1),None),"plans":plans,"bot":studio.username,"cover":cover,
+    return {"me":me,"plan":next((p for p in plans if p["id"]==1),None),"plans":plans,"bot":studio.username,"cover":cover,"telegram_available":await available(db),
             "payments":{"bank":bool(payments["bank"]),"paypal":bool(payments["paypal"]),"stars_enabled":studio.settings.telegram_stars_enabled}}
 
 
@@ -217,7 +218,7 @@ async def recover(request, db, studio, me):
 @endpoint("GET","account","user")
 async def dashboard(request, db, studio, me):
     uid = me["id"]
-    orders = await rows(db,"""SELECT id,post,title,mxn,usd,stars,days,method,state,expires,created_at
+    orders = await rows(db,"""SELECT id,post,title,mxn,usd,stars,days,method,state,expires,created_at,telegram_access
         FROM lina_web.orders WHERE account=:uid ORDER BY id DESC LIMIT 150""",uid=uid)
     notes = await rows(db,"SELECT id,body,created_at,seen FROM lina_web.notes WHERE account=:uid ORDER BY id DESC LIMIT 100",uid=uid)
     briefs = await rows(db,"SELECT id,kind,body,post FROM lina_web.briefs WHERE account=:uid ORDER BY id DESC LIMIT 50",uid=uid)

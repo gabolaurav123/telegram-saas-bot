@@ -55,13 +55,16 @@ async def send_expiration_reminders(bot: Bot, settings: Settings, days_before: i
 
 
 async def expire_memberships(bot: Bot, settings: Settings) -> None:
+    from lina_studio.invite_expiry import expire_deliveries, web_channels_for_user
     async with async_session_factory() as session:
+        await expire_deliveries(session,bot)
         memberships = await memberships_due_to_expire(session)
         for membership in memberships:
             revoke_results = await revoke_user_from_plan_chats(
                 bot=bot,
                 plan=membership.plan,
                 user_telegram_id=membership.user.telegram_id,
+                keep_channels=await web_channels_for_user(session,membership.user_id),
             )
             kicked_at = utc_now()
             for result in revoke_results:

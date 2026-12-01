@@ -111,6 +111,7 @@ TG_EXPIRY = """
 """
 WEB_EXPIRY = """SELECT max(o.expires) FROM lina_web.orders o WHERE o.account=a.id AND o.post IS NULL AND o.state='paid' AND o.expires>now()"""
 EXPIRY = f"GREATEST(({WEB_EXPIRY}),({TG_EXPIRY}))"
+ARCHIVE_EXPIRY = WEB_EXPIRY+" AND NOT o.telegram_access"
 
 
 class Studio:
@@ -151,7 +152,8 @@ class Studio:
 async def identity(db, studio, token):
     if not token or len(token) > 100:
         return None
-    account = await row(db, f"""SELECT a.id,a.alias,a.email,a.phone,a.telegram_id,a.staff,s.staff_version,{EXPIRY} AS vip_until
+    account = await row(db, f"""SELECT a.id,a.alias,a.email,a.phone,a.telegram_id,a.staff,s.staff_version,{EXPIRY} AS vip_until,
+        GREATEST(({ARCHIVE_EXPIRY}),({TG_EXPIRY})) IS NOT NULL AS archive
         FROM lina_web.accounts a JOIN lina_web.sessions s ON s.account=a.id
         WHERE s.token=:token AND s.expires>now() AND NOT a.blocked
         AND NOT EXISTS (SELECT 1 FROM users u WHERE u.telegram_id=a.telegram_id AND u.status IN ('BANNED','SUSPENDED'))""", token=digest(token))
@@ -195,7 +197,7 @@ async def note(db, uid, body):
 
 
 def install(app, factory, bot, settings, username):
-    from . import accounts, analytics, commerce, editorial, media, paypal, plans  # register route definitions
+    from . import accounts, analytics, commerce, editorial, invites, media, paypal, plans  # register route definitions
     studio = Studio(factory, bot, settings, username)
     def wrap(handler, level):
         async def handle(request):
@@ -210,7 +212,7 @@ def install(app, factory, bot, settings, username):
                     if level == "admin":
                         require(actor["admin"], "Acceso reservado a administración.", 403)
                     if level == "vip":
-                        require(actor["vip"] or actor["admin"], "Necesitas una membresía VIP activa.", 403)
+                        require(actor["archive"] or actor["admin"], "Este acceso corresponde a las membresías anteriores del archivo.", 403)
                     result = await handler(request, db, studio, actor)
                     return result if isinstance(result,web.StreamResponse) else answer(result)
             except Problem as error:

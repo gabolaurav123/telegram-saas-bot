@@ -21,6 +21,7 @@ from app.services.users import get_or_create_user
 from app.states.admin import AdminChatStates
 from app.utils.text import h
 from app.utils.validators import parse_telegram_id
+from lina_studio.invite_expiry import record_late_join
 
 router = Router(name="admin_chats")
 
@@ -46,7 +47,7 @@ async def on_user_chat_member_update(
     user = event.new_chat_member.user
     db_user = await get_or_create_user(session, user)
     if event.invite_link and event.new_chat_member.status in {"member", "administrator", "creator"}:
-        await confirm_invite_join(
+        joined = await confirm_invite_join(
             bot=event.bot,
             session=session,
             settings=settings,
@@ -55,6 +56,8 @@ async def on_user_chat_member_update(
             chat_title=event.chat.title or str(event.chat.id),
             telegram_chat_id=event.chat.id,
         )
+        if joined is not None:
+            await record_late_join(session, joined.id)
         return
 
     if event.old_chat_member.status in {"member", "administrator", "creator"} and event.new_chat_member.status in {

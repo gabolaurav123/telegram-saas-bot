@@ -173,6 +173,9 @@ def reference(order):
 async def start(request,db,studio,actor):
     order=await owned_order(db,request,actor)
     require(order["state"]=="open","Este pedido ya no está abierto.",409)
+    if order["telegram_access"]:
+        from .invites import assign
+        require(await assign(db,order["id"],paid=False),"Se agotaron las invitaciones al canal de Telegram.",409)
     if order["paypal_order"] and order["invoice_url"]:
         return {"url":order["invoice_url"]}
     app=await order_app(db,order)

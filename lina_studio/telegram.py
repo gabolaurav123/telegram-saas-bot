@@ -31,7 +31,7 @@ async def website_code(message: Message, session, studio):
 @router.pre_checkout_query(F.invoice_payload.startswith("linaw:"))
 async def precheckout(query: PreCheckoutQuery, session, studio):
     await studio.initialize()
-    item=await row(session,"""SELECT o.id,o.stars,o.state,o.checkout_ref,o.reviewed_at<now()-interval '15 minutes' AS stale,
+    item=await row(session,"""SELECT o.id,o.stars,o.state,o.telegram_access,o.checkout_ref,o.reviewed_at<now()-interval '15 minutes' AS stale,
         COALESCE(o.payer,a.telegram_id) AS expected_payer,a.blocked,p.published,
         EXISTS(SELECT 1 FROM users u WHERE u.telegram_id=:tg AND u.status IN ('BANNED','SUSPENDED')) AS tg_blocked
         FROM lina_web.orders o JOIN lina_web.accounts a ON a.id=o.account LEFT JOIN lina_web.posts p ON p.id=o.post
@@ -40,6 +40,11 @@ async def precheckout(query: PreCheckoutQuery, session, studio):
             and not item["blocked"] and not item["tg_blocked"] and
             item["published"] is not False and item["expected_payer"]==query.from_user.id and
             query.currency=="XTR" and query.total_amount==item["stars"])
+    if ok and item["telegram_access"]:
+        from .invites import assign
+        if not await assign(session,item["id"],paid=False):
+            await query.answer(ok=False,error_message="Se agotaron las invitaciones al canal. Revisa tu pedido en la web.")
+            return
     if ok:
         await run(session,"UPDATE lina_web.orders SET state='charging',reviewed_at=now(),checkout_ref=:ref WHERE id=:oid",oid=item["id"],ref=query.id)
         await session.commit()

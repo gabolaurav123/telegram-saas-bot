@@ -6,6 +6,7 @@ from datetime import timedelta
 from .core import TG_EXPIRY, amount_for, endpoint, note, payload, pricing, require, row, rows, run, scalar
 from .editorial import get_post
 from .plans import display_plan
+from .invites import assign, delivery
 
 
 async def recompute_expiry(db,uid):
@@ -28,11 +29,16 @@ async def settle(db,order,charge=None,payer=None,reviewer=None):
         reviewer=:reviewer,reviewed_at=now(),base_at=:base WHERE id=:oid""",charge=charge,payer=payer,reviewer=reviewer,base=base,oid=order["id"])
     if not order["post"]:
         await recompute_expiry(db,uid)
+    if order["telegram_access"]:
+        ready=await assign(db,order["id"],paid=True)
+        await note(db,uid,"Pago confirmado. Tu invitación al canal de Telegram está en Mis compras." if ready
+                   else "Pago confirmado. Te avisaremos cuando esté lista tu invitación al canal de Telegram.")
+        return
     await note(db,uid,"Pago confirmado. Ya tienes acceso a "+order["title"]+".")
 
 
 def order_output(order,payments):
-    result={key:order[key] for key in ("id","title","method","state","mxn","usd","stars","invoice_url","post","created_at")}
+    result={key:order[key] for key in ("id","title","method","state","mxn","usd","stars","invoice_url","post","created_at","telegram_access","expires")}
     result["paypal_api"]=bool(order["paypal_app"])
     if (order["method"]=="bank" or order["method"]=="paypal" and not order["paypal_app"]) and order["state"]=="open":
         instructions=order["pay_instructions"] or (payments.get("bank") if order["method"]=="bank" else "") or ""
@@ -68,15 +74,19 @@ async def checkout(request,db,studio,actor):
         AND COALESCE(plan_id,1)=:plan AND state IN ('open','review','charging') ORDER BY id LIMIT 1 FOR UPDATE""",uid=uid,pid=pid or 0,plan=plan_id or 1)
     if existing:
         require(existing["method"]==method,"Tienes una compra abierta con otro método. Puedes verla o cancelarla en Mi cuenta.",409)
+        if existing["telegram_access"] and existing["state"]=="open":
+            require(await assign(db,existing["id"],paid=False),"Se agotaron las invitaciones a Telegram.",409)
         return order_output(existing,payments)
     if pid:
         require(not await scalar(db,"SELECT id FROM lina_web.orders WHERE account=:uid AND post=:pid AND state='paid'",uid=uid,pid=pid),
                 "Este contenido ya está en tu biblioteca.",409)
     invoice="linaw:"+secrets.token_urlsafe(24) if method=="stars" else None
-    order=await row(db,"""INSERT INTO lina_web.orders(account,post,plan_id,title,days,mxn,usd,stars,method,invoice,pay_instructions,paypal_app)
-        VALUES(:uid,:pid,:plan,:title,:days,:mxn,:usd,:stars,:method,:invoice,:instructions,:app) RETURNING *""",
+    order=await row(db,"""INSERT INTO lina_web.orders(account,post,plan_id,title,days,mxn,usd,stars,method,invoice,pay_instructions,paypal_app,telegram_access)
+        VALUES(:uid,:pid,:plan,:title,:days,:mxn,:usd,:stars,:method,:invoice,:instructions,:app,:telegram) RETURNING *""",
         uid=uid,pid=pid,plan=plan_id,title=title,days=days,mxn=mxn,usd=usd,stars=stars,method=method,invoice=invoice,
-        instructions=payments["bank"] if method=="bank" else None,app=payments["paypal"] if method=="paypal" else None)
+        instructions=payments["bank"] if method=="bank" else None,app=payments["paypal"] if method=="paypal" else None,telegram=plan_id is not None)
+    if order["telegram_access"]:
+        require(await assign(db,order["id"],paid=False),"Se agotaron las invitaciones a Telegram. Aún puedes comprar fotos y videos.",409)
     if method=="stars":
         order["invoice_url"]=f"https://t.me/{studio.username}?start=webpay_"+invoice.split(":",1)[1]
     if order["invoice_url"]:
@@ -89,7 +99,9 @@ async def order_detail(request,db,studio,actor):
     order=await row(db,"SELECT * FROM lina_web.orders WHERE id=:oid AND account=:uid",oid=int(request.match_info["oid"]),uid=actor["id"])
     require(order,"Compra inexistente.",404)
     from .plans import payment_options
-    return order_output(order,await payment_options(db))
+    result=order_output(order,await payment_options(db))
+    result["telegram"]=await delivery(db,order)
+    return result
 
 
 @endpoint("POST",r"orders/{oid:\d+}/cancel","user")

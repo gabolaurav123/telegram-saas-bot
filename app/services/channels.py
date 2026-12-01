@@ -161,6 +161,7 @@ async def revoke_user_from_plan_chats(
     bot: Bot,
     plan: Plan,
     user_telegram_id: int,
+    keep_channels: set[int] | None = None,
 ) -> list[dict[str, object]]:
     revoked: list[dict[str, object]] = []
     managed_chats: list[tuple[str, int, int | None, int | None]] = [
@@ -175,6 +176,8 @@ async def revoke_user_from_plan_chats(
     )
 
     for title, chat_id, channel_id, group_id in managed_chats:
+        if keep_channels and chat_id in keep_channels:
+            continue
         try:
             await bot.ban_chat_member(
                 chat_id=chat_id,
