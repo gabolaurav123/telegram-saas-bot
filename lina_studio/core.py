@@ -10,6 +10,7 @@ import secrets
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from aiohttp import web
 from sqlalchemy import text
@@ -34,6 +35,18 @@ class Problem(Exception):
 def require(condition, message, status=400):
     if not condition:
         raise Problem(status, message)
+
+
+def website():
+    address=(os.environ.get("LINA_PUBLIC_URL") or "https://lina-caloff-web.seenode.app").strip().rstrip("/")
+    try:
+        url=urlsplit(address)
+        valid=(url.scheme=="https" and url.hostname and url.username is None and url.password is None
+               and not url.path and not url.query and not url.fragment and (url.port is None or url.port>0))
+    except ValueError:
+        valid=False
+    require(valid,"Configura LINA_PUBLIC_URL con el origen HTTPS de la web en Seenode.",503)
+    return address
 
 
 def endpoint(method, path, level="public"):

@@ -2,14 +2,14 @@ import secrets
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import LabeledPrice, Message, PreCheckoutQuery
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice, Message, PreCheckoutQuery
 from aiogram.dispatcher.event.bases import SkipHandler
 
 from app.models.enums import Role
 from app.services.admins import get_role
 
 from .commerce import recompute_expiry, settle
-from .core import digest, note, row, run, scalar
+from .core import Problem, digest, note, row, run, scalar, website
 
 router=Router(name="lina_studio")
 
@@ -51,6 +51,18 @@ async def precheckout(query: PreCheckoutQuery, session, studio):
     await query.answer(ok=ok,error_message=None if ok else "Abre el pedido desde la web de Lina Calof con la cuenta de Telegram que inició el pago.")
 
 
+async def send_receipt(message,order):
+    text="Pago confirmado. Entra con la misma cuenta que usaste en la tienda para abrir tu compra."
+    try:
+        url=f"{website()}/pedido/{order['id']}?entrega=1"
+    except Problem:
+        await message.answer("Pago confirmado. Abre Mi cuenta → Pedidos y pagos en la web de Lina Calof.")
+        return
+    label="Ver mi acceso a Telegram" if order["telegram_access"] else "Abrir mi compra"
+    keyboard=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=label,url=url)]])
+    await message.answer(text,reply_markup=keyboard)
+
+
 @router.message(F.successful_payment.invoice_payload.startswith("linaw:"))
 async def success(message: Message, session, studio):
     await studio.initialize()
@@ -70,7 +82,7 @@ async def success(message: Message, session, studio):
         return
     await settle(session,order,p.telegram_payment_charge_id,message.from_user.id)
     await session.commit()
-    await message.answer("Pago recibido. Tu compra ya está disponible en Mi cuenta en la web de Lina Calof.")
+    await send_receipt(message,order)
 
 
 @router.message(CommandStart(deep_link=True,magic=F.args.startswith("webpay_")),F.chat.type=="private")
@@ -83,6 +95,9 @@ async def web_invoice(message: Message,command,session,studio):
         EXISTS(SELECT 1 FROM users u WHERE u.telegram_id=:tg AND u.status IN ('BANNED','SUSPENDED')) AS tg_blocked
         FROM lina_web.orders o JOIN lina_web.accounts a ON a.id=o.account LEFT JOIN lina_web.posts p ON p.id=o.post
         WHERE o.invoice=:invoice AND o.method='stars' FOR UPDATE OF o""",invoice="linaw:"+token,tg=tg)
+    if item and item["state"]=="paid" and item["payer"]==tg and not item["blocked"] and not item["tg_blocked"]:
+        await send_receipt(message,item)
+        return
     if (not item or item["state"] not in ("open","charging") or item["blocked"] or item["tg_blocked"] or
             item["published"] is False or item["telegram_id"] not in (None,tg) or item["payer"] not in (None,tg)):
         await message.answer("Este pedido no está disponible para esta cuenta. Abre tu pedido desde la web de Lina Calof.")

@@ -7,21 +7,11 @@ from urllib.parse import urlsplit
 from aiohttp import BasicAuth, ClientError, ClientSession, ClientTimeout
 from cryptography.fernet import Fernet, InvalidToken
 
-from .core import Problem, endpoint, note, payload, require, row, rows, run, scalar, string
+from .core import Problem, endpoint, note, payload, require, row, rows, run, scalar, string, website
 
 ORIGINS={"live":"https://api-m.paypal.com","sandbox":"https://api-m.sandbox.paypal.com"}
-
-
-def website():
-    address=(os.environ.get("LINA_PUBLIC_URL") or "https://lina-caloff-web.seenode.app").strip().rstrip("/")
-    try:
-        url=urlsplit(address)
-        valid=(url.scheme=="https" and url.hostname and url.username is None and url.password is None
-               and not url.path and not url.query and not url.fragment and (url.port is None or url.port>0))
-    except ValueError:
-        valid=False
-    require(valid,"Configura LINA_PUBLIC_URL con el origen HTTPS de la web en Seenode.",503)
-    return address
+WEBHOOK_EVENTS = {"CHECKOUT.ORDER.APPROVED", "PAYMENT.CAPTURE.COMPLETED", "PAYMENT.CAPTURE.PENDING",
+                  "PAYMENT.CAPTURE.DENIED", "PAYMENT.CAPTURE.REFUNDED", "PAYMENT.CAPTURE.REVERSED"}
 
 
 def vault():
@@ -90,6 +80,8 @@ class Gateway:
             headers.update({"PayPal-Request-Id":key,"Prefer":"return=representation"})
         try:
             async with self.http.request(method,self.base+path,auth=auth,headers=headers,data=form,json=body,allow_redirects=False) as response:
+                if response.status==204:
+                    return {}
                 data=await response.json(content_type=None)
                 if 200<=response.status<300 or response.status in allow:
                     return data
@@ -139,7 +131,7 @@ async def settings_save(request,db,studio,actor):
     old=await row(db,"SELECT * FROM lina_web.paypal_apps WHERE environment=:env AND client_id=:cid",env=env,cid=cid)
     supplied=string(data,"secret",350,0)
     require(supplied or old,"Introduce el Client Secret de esta aplicación.")
-    webhook=string(data,"webhook_id",150,0)
+    webhook=string(data,"webhook_id",150,0) if "webhook_id" in data else (old["webhook_id"] if old else "")
     require(not webhook or re.fullmatch("[A-Za-z0-9-]+",webhook),"Revisa el identificador del webhook.")
     secret=supplied or reveal(old)
     encrypted=vault().encrypt(secret.encode()).decode() if supplied else old["secret_cipher"]
@@ -152,6 +144,39 @@ async def settings_save(request,db,studio,actor):
         secret_cipher=excluded.secret_cipher,webhook_id=excluded.webhook_id,enabled=excluded.enabled,verified_at=now()""",
         env=env,cid=cid,cipher=encrypted,hook=webhook,enabled=enabled)
     return {"ok":True}
+
+
+@endpoint("POST","admin/settings/paypal/webhook","admin")
+async def connect_webhook(request,db,studio,actor):
+    await studio.limit("paypal-webhook-setup",12,300)
+    await run(db,"SELECT pg_advisory_xact_lock(647013212)")
+    app=await row(db,"SELECT * FROM lina_web.paypal_apps WHERE environment='live' AND enabled FOR UPDATE")
+    require(app,"Habilita primero la aplicación de PayPal de Producción.",409)
+    url=f"{website()}/studio-api/paypal/events/{app['id']}"
+    path="/v1/notifications/webhooks"
+    def events(hook):
+        return {item["name"] for item in hook.get("event_types",[]) if item.get("name")}
+    def event_list(names):
+        return [{"name":name} for name in sorted(names)]
+    async with client(studio,app) as gateway:
+        collection=await gateway.call("GET",path)
+        hook=next((item for item in collection.get("webhooks",[]) if item.get("url")==url),None)
+        if hook is None:
+            hook=await gateway.call("POST",path,{"url":url,"event_types":event_list(WEBHOOK_EVENTS)})
+        hook_id=hook.get("id","")
+        require(re.fullmatch(r"[A-Za-z0-9-]{1,150}",hook_id),"PayPal no devolvió el ID de notificaciones.",502)
+        detail_path=f"{path}/{hook_id}"
+        saved=await gateway.call("GET",detail_path)
+        require(saved.get("url")==url and saved.get("id")==hook_id,"Revisa la URL del webhook en PayPal.",409)
+        current=events(saved)
+        if "*" not in current and not WEBHOOK_EVENTS.issubset(current):
+            await gateway.call("PATCH",detail_path,[{"op":"replace","path":"/event_types","value":event_list(current|WEBHOOK_EVENTS)}])
+            saved=await gateway.call("GET",detail_path)
+        confirmed=events(saved)
+        require(saved.get("url")==url and ("*" in confirmed or WEBHOOK_EVENTS.issubset(confirmed)),
+                "PayPal aún no confirma los eventos de esta tienda. Vuelve a comprobarlo.",502)
+    await run(db,"UPDATE lina_web.paypal_apps SET webhook_id=:hook,verified_at=now() WHERE id=:id",hook=hook_id,id=app["id"])
+    return {"ok":True,"url":url,"events":sorted(WEBHOOK_EVENTS)}
 
 
 async def owned_order(db,request,actor):
