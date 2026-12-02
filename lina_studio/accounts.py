@@ -93,11 +93,22 @@ async def register(request, db, studio, me):
 @endpoint("POST","login")
 async def login(request, db, studio, me):
     data = await payload(request)
-    contact, value = contact_input(data)
-    pw = string(data,"password",128,1,False)
+    identifier = string(data,"identifier",254) if "identifier" in data else None
+    if identifier:
+        if "@" in identifier:
+            contact, value = contact_input({"email":identifier})
+        elif re.fullmatch(r"[0-9\s()+.\-]+",identifier):
+            contact, value = contact_input({"phone":identifier})
+        else:
+            return await authenticate_staff(db,studio,identifier,string(data,"password",256,1,False))
+    else:
+        contact, value = contact_input(data)
     await studio.limit("login:"+value, 14, 600)
     await studio.limit("login:all", 360, 60)
     account = await row(db, f"SELECT id,password,blocked FROM lina_web.accounts WHERE {contact}=:value", value=value)
+    if not account and identifier and hmac.compare_digest(digest(identifier),digest(os.environ.get("LINA_ADMIN_USER",""))):
+        return await authenticate_staff(db,studio,identifier,string(data,"password",256,1,False))
+    pw = string(data,"password",128,1,False)
     stored = account["password"] if account else DUMMY
     candidate = await password_hash(studio,pw,stored.split("$")[0])
     require(hmac.compare_digest(stored,candidate) and account and not account["blocked"], "Revisa tus datos de acceso.", 401)
@@ -118,12 +129,14 @@ async def verify_staff_password(db,studio,password,seed):
 @endpoint("POST","admin/login")
 async def staff_login(request,db,studio,me):
     data=await payload(request)
-    name=string(data,"username",140)
-    password=string(data,"password",256,1,False)
+    return await authenticate_staff(db,studio,string(data,"username",140),string(data,"password",256,1,False))
+
+
+async def authenticate_staff(db,studio,name,password):
     await studio.limit("staff-login:all",24,600)
     valid_name=hmac.compare_digest(digest(name),digest(os.environ.get("LINA_ADMIN_USER","")))
     valid_password,stamp=await verify_staff_password(db,studio,password,staff_version())
-    require(valid_name and valid_password,"Revisa el usuario y la contraseña de administración.",401)
+    require(valid_name and valid_password,"Revisa tus datos de acceso.",401)
     uid=await scalar(db,"""INSERT INTO lina_web.accounts(staff,password,alias) VALUES(true,'','Administración')
         ON CONFLICT(staff) WHERE staff DO UPDATE SET staff=true RETURNING id""")
     return await new_session(db,uid,staff_stamp=stamp)

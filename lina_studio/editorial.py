@@ -29,6 +29,8 @@ async def get_post(db, pid, actor):
 
 
 def can_view(post,actor):
+    if post["section"]=="galeria":
+        return bool(post["purchase_id"] or actor and actor["admin"])
     return bool((actor and actor["admin"]) or post["access"]=="public" or post["purchase_id"] or
                 (post["access"]=="vip" and actor and actor["archive"]))
 
@@ -71,6 +73,7 @@ async def catalog(request,db,studio,actor):
     result=await rows(db,"SELECT "+POST_COLS+POST_EXTRA+POST_FROM+"""
         WHERE NOT p.removed AND (:all OR p.section=:section) AND (p.published OR :admin OR EXISTS(SELECT 1 FROM lina_web.orders o WHERE o.account=:uid AND o.post=p.id AND o.state='paid'))
         AND (p.target IS NULL OR p.target=:uid OR :admin) AND p.id<:cursor
+        AND (p.section<>'galeria' OR :admin)
         AND (NOT :store OR (p.section='contenido' AND p.target IS NULL AND p.published))
         AND (:kind='all' OR (:kind='photo' AND m.mime LIKE 'image/%') OR (:kind='video' AND m.mime LIKE 'video/%'))
         AND (p.section<>'vip' OR :vip OR :admin) ORDER BY p.id DESC LIMIT 31""",
@@ -94,6 +97,8 @@ async def purchased(request,db,studio,actor):
 @endpoint("GET",r"posts/{pid:\d+}")
 async def detail(request,db,studio,actor):
     post=await get_post(db,int(request.match_info["pid"]),actor)
+    if post["section"]=="galeria" and not can_view(post,actor):
+        return {"redirect":"/contenido"}
     require(post["section"]!="vip" or can_view(post,actor),"Necesitas un VIP activo.",403)
     plan,_=await pricing(db,studio)
     comments=await rows(db,"""SELECT c.id,c.body,c.created_at,a.alias FROM lina_web.comments c JOIN lina_web.accounts a ON a.id=c.account

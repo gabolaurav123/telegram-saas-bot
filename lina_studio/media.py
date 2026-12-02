@@ -112,7 +112,12 @@ async def serve(request,db,studio,actor):
         return photo_response(request,*await bitmap(db,studio,mid,"blur"))
     else:
         post=await get_post(db,int(request.match_info["pid"]),actor)
-        require(can_view(post,actor),"Desbloquea el contenido para verlo.",403)
+        if post["section"]=="galeria" and not can_view(post,actor):
+            cover=await scalar(db,"SELECT value FROM lina_web.settings WHERE key='cover'")
+            require(cover==str(post["id"]) and post["published"] and post["access"]=="public"
+                    and not post["target"] and (post["mime"] or "").startswith("image/"),"Foto no disponible.",404)
+        else:
+            require(can_view(post,actor),"Desbloquea el contenido para verlo.",403)
         mid=post["media"]
         if mid and post["access"]=="paid" and post["purchase_id"] and (post["mime"] or "").startswith("image/"):
             kind="thumb" if request.query.get("vista")=="miniatura" else "full"
