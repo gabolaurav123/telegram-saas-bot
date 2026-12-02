@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS lina_web.sessions (
 );
 CREATE INDEX IF NOT EXISTS studio_sessions_account ON lina_web.sessions(account);
 ALTER TABLE lina_web.sessions ADD COLUMN IF NOT EXISTS staff_version text;
+ALTER TABLE lina_web.accounts ADD COLUMN IF NOT EXISTS staff_seed_version text;
 CREATE TABLE IF NOT EXISTS lina_web.codes (telegram_id bigint PRIMARY KEY, token text UNIQUE NOT NULL, expires timestamptz NOT NULL);
 CREATE TABLE IF NOT EXISTS lina_web.throttle (key text PRIMARY KEY, since timestamptz NOT NULL, count integer NOT NULL);
 CREATE TABLE IF NOT EXISTS lina_web.media (
@@ -83,6 +84,8 @@ UPDATE lina_web.plans SET
 ALTER TABLE lina_web.orders ADD COLUMN IF NOT EXISTS plan_id bigint REFERENCES lina_web.plans;
 ALTER TABLE lina_web.orders ADD COLUMN IF NOT EXISTS telegram_access boolean NOT NULL DEFAULT false;
 ALTER TABLE lina_web.posts ADD COLUMN IF NOT EXISTS preview_media bigint REFERENCES lina_web.media;
+ALTER TABLE lina_web.posts ADD COLUMN IF NOT EXISTS usd_price numeric(12,2) CHECK(usd_price>0);
+ALTER TABLE lina_web.media ADD COLUMN IF NOT EXISTS blurred_preview bytea;
 ALTER TABLE lina_web.posts ADD COLUMN IF NOT EXISTS teaser text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS lina_web.telegram_invites (
  link_id integer PRIMARY KEY REFERENCES generated_invite_links(id),

@@ -7,7 +7,7 @@ import time
 from .core import EXPIRY, digest, endpoint, payload, require, row, rows, run
 
 
-SECTIONS={"inicio","galeria","blog","contenido","vip","planes","publicacion","comprar","pedido","acceso","cuenta","encargo"}
+SECTIONS={"inicio","galeria","blog","contenido","comprados","vip","planes","publicacion","comprar","pedido","acceso","cuenta","encargo"}
 
 
 def edge_country(request):

@@ -120,6 +120,7 @@ class Studio:
         self.ready = False
         self.init_lock = asyncio.Lock()
         self.hash_slots = asyncio.Semaphore(2)
+        self.image_slots = asyncio.Semaphore(1)
         self.web_slots = asyncio.Semaphore(max(2, min(12, (settings.db_pool_size + settings.db_max_overflow) // 3)))
 
     async def initialize(self):
@@ -152,14 +153,17 @@ class Studio:
 async def identity(db, studio, token):
     if not token or len(token) > 100:
         return None
+    seed=staff_version()
     account = await row(db, f"""SELECT a.id,a.alias,a.email,a.phone,a.telegram_id,a.staff,s.staff_version,{EXPIRY} AS vip_until,
+        CASE WHEN a.staff AND a.staff_seed_version=:seed THEN a.password END AS staff_hash,
         GREATEST(({ARCHIVE_EXPIRY}),({TG_EXPIRY})) IS NOT NULL AS archive
         FROM lina_web.accounts a JOIN lina_web.sessions s ON s.account=a.id
         WHERE s.token=:token AND s.expires>now() AND NOT a.blocked
-        AND NOT EXISTS (SELECT 1 FROM users u WHERE u.telegram_id=a.telegram_id AND u.status IN ('BANNED','SUSPENDED'))""", token=digest(token))
+        AND NOT EXISTS (SELECT 1 FROM users u WHERE u.telegram_id=a.telegram_id AND u.status IN ('BANNED','SUSPENDED'))""", token=digest(token),seed=seed)
     if account:
         stamp=account.pop("staff_version")
-        if account["staff"] and (not stamp or not staff_version() or not hmac.compare_digest(stamp,staff_version())):
+        expected=staff_session_stamp(seed,account.pop("staff_hash"))
+        if account["staff"] and (not stamp or not expected or not hmac.compare_digest(stamp,expected)):
             return None
         role = await get_role(db, account["telegram_id"], studio.settings) if account["telegram_id"] else None
         account["admin"] = account["staff"] or role in (Role.OWNER, Role.ADMIN, Role.SUPERVISOR)
@@ -171,6 +175,10 @@ def staff_version():
     user=os.environ.get("LINA_ADMIN_USER","")
     password=os.environ.get("LINA_ADMIN_PASSWORD","")
     return hmac.new(password.encode(),("staff-session-v1:"+user).encode(),"sha256").hexdigest() if user and password else None
+
+
+def staff_session_stamp(seed,override):
+    return digest(seed+":"+override) if seed and override else seed
 
 
 async def pricing(db, studio):
@@ -185,9 +193,9 @@ async def pricing(db, studio):
             "bank":bool(payments["bank"]),"paypal":bool(payments["paypal"]),"stars_enabled":studio.settings.telegram_stars_enabled}, payments
 
 
-def amount_for(mxn, studio, monthly):
+def amount_for(mxn, studio, monthly, usd_price=None):
     mxn = Decimal(mxn).quantize(CENT, rounding=ROUND_HALF_UP)
-    usd = (mxn * Decimal(monthly["usd"]) / Decimal(monthly["mxn"])).quantize(CENT, rounding=ROUND_HALF_UP)
+    usd = usd_price if usd_price is not None else (mxn * Decimal(monthly["usd"]) / Decimal(monthly["mxn"])).quantize(CENT, rounding=ROUND_HALF_UP)
     stars = max(1,int((usd * studio.settings.effective_stars_per_usd).quantize(Decimal(1), rounding=ROUND_HALF_UP)))
     return mxn, usd, stars
 

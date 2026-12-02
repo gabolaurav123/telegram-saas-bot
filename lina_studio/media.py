@@ -4,6 +4,7 @@ from aiohttp import web
 
 from .core import endpoint, note, require, row, run, scalar
 from .editorial import can_view, get_post
+from .photos import bitmap
 
 CHUNK=256*1024
 MAX_POST=64*1024*1024
@@ -89,6 +90,14 @@ def byte_range(header,size):
     return start,end,206
 
 
+def photo_response(request,data,mime):
+    start,end,status=byte_range(request.headers.get("Range"),len(data))
+    headers={"Cache-Control":"private, no-store","Vary":"Cookie","Accept-Ranges":"bytes","X-Content-Type-Options":"nosniff"}
+    if status==206:
+        headers["Content-Range"]=f"bytes {start}-{end}/{len(data)}"
+    return web.Response(body=data[start:end+1],content_type=mime,status=status,headers=headers)
+
+
 @endpoint("GET",r"posts/{pid:\d+}/media")
 @endpoint("GET",r"posts/{pid:\d+}/{preview:preview}")
 @endpoint("GET",r"admin/orders/{oid:\d+}/proof","admin")
@@ -98,11 +107,16 @@ async def serve(request,db,studio,actor):
     elif "preview" in request.match_info:
         post=await get_post(db,int(request.match_info["pid"]),actor)
         require(not post["removed"] and (post["published"] or actor and actor["admin"]),"Vista previa no disponible.",404)
-        mid=post["preview_media"]
+        require(post["access"]=="paid","Vista previa no disponible.",404)
+        mid=post["preview_media"] or post["media"]
+        return photo_response(request,*await bitmap(db,studio,mid,"blur"))
     else:
         post=await get_post(db,int(request.match_info["pid"]),actor)
         require(can_view(post,actor),"Desbloquea el contenido para verlo.",403)
         mid=post["media"]
+        if mid and post["access"]=="paid" and post["purchase_id"] and (post["mime"] or "").startswith("image/"):
+            kind="thumb" if request.query.get("vista")=="miniatura" else "full"
+            return photo_response(request,*await bitmap(db,studio,mid,kind,post["purchase_id"]))
         if not mid and post["tg_file"]:
             require((post["tg_size"] or 0)<=20*1024*1024,"Este video se abre en el canal VIP.",413)
             # Cache privately in the same transaction, once per post and across replicas.

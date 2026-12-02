@@ -1,11 +1,12 @@
 from decimal import Decimal, InvalidOperation
 
 from .core import amount_for, endpoint, note, payload, pricing, require, row, rows, run, scalar, string
+from .photos import bitmap
 
-POST_COLS = "p.id,p.section,p.access,p.title,p.body,p.teaser,p.preview_media,p.art,p.mxn,p.target,p.published,p.removed,p.tg_chat,p.tg_message,p.tg_file,p.tg_type,p.tg_size,p.media,p.created_at"
+POST_COLS = "p.id,p.section,p.access,p.title,p.body,p.teaser,p.preview_media,p.art,p.usd_price,p.mxn,p.target,p.published,p.removed,p.tg_chat,p.tg_message,p.tg_file,p.tg_type,p.tg_size,p.media,p.created_at"
 POST_FROM = """ FROM lina_web.posts p LEFT JOIN lina_web.media m ON m.id=p.media """
 POST_EXTRA = """,m.mime AS mime,
- EXISTS(SELECT 1 FROM lina_web.orders o WHERE o.account=:uid AND o.post=p.id AND o.state='paid') AS owned,
+ (SELECT max(o.id) FROM lina_web.orders o WHERE o.account=:uid AND o.post=p.id AND o.state='paid') AS purchase_id,
  EXISTS(SELECT 1 FROM lina_web.hearts h WHERE h.post=p.id AND h.account=:uid) AS liked,
  (SELECT count(*) FROM lina_web.hearts h WHERE h.post=p.id) AS likes,
  (SELECT count(*) FROM lina_web.comments c WHERE c.post=p.id) AS comments"""
@@ -22,13 +23,13 @@ async def discard_unused_media(db,mid):
 async def get_post(db, pid, actor):
     post=await row(db,"SELECT "+POST_COLS+POST_EXTRA+POST_FROM+" WHERE p.id=:pid",pid=pid,uid=actor["id"] if actor else 0)
     admin=actor and actor["admin"]
-    require(post and (not post["removed"] or post["owned"]) and (admin or (post["published"] or post["owned"]) and (not post["target"] or actor and post["target"]==actor["id"])),
+    require(post and (not post["removed"] or post["purchase_id"]) and (admin or (post["published"] or post["purchase_id"]) and (not post["target"] or actor and post["target"]==actor["id"])),
             "Publicación no disponible.",404)
     return post
 
 
 def can_view(post,actor):
-    return bool((actor and actor["admin"]) or post["access"]=="public" or post["owned"] or
+    return bool((actor and actor["admin"]) or post["access"]=="public" or post["purchase_id"] or
                 (post["access"]=="vip" and actor and actor["archive"]))
 
 
@@ -44,13 +45,14 @@ def present(post,actor,studio,plan):
     if allowed and tg_only and str(post["tg_chat"]).startswith("-100"):
         telegram=f"https://t.me/c/{str(post['tg_chat'])[4:]}/{post['tg_message']}"
     result={key:post[key] for key in ("id","section","access","title","mxn","created_at","likes","liked","comments","published")}
-    _,usd,stars=amount_for(post["mxn"],studio,plan)
+    _,usd,stars=amount_for(post["mxn"],studio,plan,post["usd_price"])
+    has_preview=post["preview_media"] or post["media"] and mime.startswith("image/")
     result.update(body=post["body"] if allowed else "",teaser=post["teaser"],
-                  preview_url=f"/studio-api/posts/{pid}/preview" if post["preview_media"] and not post["removed"] else None,
-                  allowed=allowed,owned=post["owned"],art=art,
+                  preview_url=f"/studio-api/posts/{pid}/preview" if post["access"]=="paid" and has_preview and not post["removed"] else None,
+                  allowed=allowed,owned=bool(post["purchase_id"]),purchase_id=post["purchase_id"],art=art,
                   url=url,mime=mime,telegram=telegram,usd=usd,stars=stars,personal=bool(post["target"]))
     if actor and actor["admin"]:
-        result["target"]=post["target"]
+        result.update(target=post["target"],usd_price=post["usd_price"],custom_preview=bool(post["preview_media"]))
     return result
 
 
@@ -74,6 +76,19 @@ async def catalog(request,db,studio,actor):
         AND (p.section<>'vip' OR :vip OR :admin) ORDER BY p.id DESC LIMIT 31""",
         uid=uid,section=section,all=section=="all",admin=admin,cursor=cursor,vip=bool(actor and actor["archive"]),store=storefront,kind=kind)
     return {"posts":[present(p,actor,studio,plan) for p in result[:30]],"next":result[29]["id"] if len(result)>30 else None}
+
+
+@endpoint("GET","account/purchases","user")
+async def purchased(request,db,studio,actor):
+    before=request.query.get("before","")
+    require(not before or (before.isdigit() and len(before)<=18),"Página inválida.")
+    result=await rows(db,"SELECT "+POST_COLS+POST_EXTRA+POST_FROM+"""
+        JOIN (SELECT post,max(id) AS last_order FROM lina_web.orders
+              WHERE account=:uid AND state='paid' AND post IS NOT NULL GROUP BY post) bought ON bought.post=p.id
+        WHERE bought.last_order<:cursor AND (p.target IS NULL OR p.target=:uid)
+        ORDER BY bought.last_order DESC LIMIT 31""",uid=actor["id"],cursor=int(before) if before else 2**63-1)
+    base,_=await pricing(db,studio)
+    return {"posts":[present(p,actor,studio,base) for p in result[:30]],"next":result[29]["purchase_id"] if len(result)>30 else None}
 
 
 @endpoint("GET",r"posts/{pid:\d+}")
@@ -137,6 +152,16 @@ async def edit(request,db,studio,actor):
     except (InvalidOperation,ValueError):
         mxn=Decimal(-1)
     require(mxn.is_finite() and (access!="paid" or 0<mxn<=100000),"Elige un precio válido en MXN.")
+    usd_price=original["usd_price"] if original and access=="paid" else None
+    if "usd_price" in data or access!="paid":
+        raw=data.get("usd_price")
+        usd_price=None
+        if access=="paid" and raw not in (None,""):
+            try:
+                usd_price=Decimal(str(raw)).quantize(Decimal(".01"))
+            except (InvalidOperation,ValueError):
+                usd_price=Decimal(0)
+            require(usd_price.is_finite() and 0<usd_price<=100000,"Elige un precio válido en USD.")
     remove_file=data.get("remove_file") is True
     require(not remove_file or not data.get("media"),"Elige reemplazar o quitar el archivo.")
     media=int(data.get("media") or 0) or (original["media"] if original and not remove_file else None)
@@ -163,15 +188,21 @@ async def edit(request,db,studio,actor):
         require(type(preview) is int and access=="paid" and not data.get("remove_preview") and await scalar(db,
             "SELECT id FROM lina_web.media WHERE id=:id AND purpose='preview' AND owner=:uid AND mime LIKE 'image/%'",
             id=preview,uid=actor["id"]),"Sube una imagen independiente como vista previa.")
+    if access=="paid" and published:
+        photo_mime=await scalar(db,"SELECT mime FROM lina_web.media WHERE id=:id",id=media)
+        if photo_mime and photo_mime.startswith("image/"):
+            await bitmap(db,studio,media,"blur")
+        if preview:
+            await bitmap(db,studio,preview,"blur")
     teaser=string(data,"teaser",1200,0) if "teaser" in data else (original["teaser"] if original else "")
     if original and original["access"]=="paid" and remove_file:
         require(not await scalar(db,"SELECT id FROM lina_web.orders WHERE post=:pid AND state IN ('paid','review','charging') LIMIT 1",pid=pid),
                 "Hay compradores de esta pieza. Puedes reemplazar su archivo o retirar la publicación.",409)
     fields=dict(section=section,access=access,title=string(data,"title",150),body=string(data,"body",12000,0),
-                mxn=mxn if access=="paid" else Decimal(0),target=target,media=media,published=published,preview=preview,teaser=teaser if access=="paid" else "")
+                usd_price=usd_price,mxn=mxn if access=="paid" else Decimal(0),target=target,media=media,published=published,preview=preview,teaser=teaser if access=="paid" else "")
     if pid:
         await run(db,"""UPDATE lina_web.posts SET section=:section,access=:access,title=:title,body=:body,
-            mxn=:mxn,target=:target,media=:media,published=:published,preview_media=:preview,teaser=:teaser WHERE id=:pid""",pid=pid,**fields)
+            usd_price=:usd_price,mxn=:mxn,target=:target,media=:media,published=:published,preview_media=:preview,teaser=:teaser WHERE id=:pid""",pid=pid,**fields)
         if previous_preview!=preview:
             await discard_unused_media(db,previous_preview)
         if remove_file or data.get("media"):
@@ -179,8 +210,8 @@ async def edit(request,db,studio,actor):
             if media!=original["media"]:
                 await discard_unused_media(db,original["media"])
     else:
-        pid=await scalar(db,"""INSERT INTO lina_web.posts(section,access,title,body,mxn,target,media,published,preview_media,teaser)
-            VALUES(:section,:access,:title,:body,:mxn,:target,:media,:published,:preview,:teaser) RETURNING id""",**fields)
+        pid=await scalar(db,"""INSERT INTO lina_web.posts(section,access,title,body,usd_price,mxn,target,media,published,preview_media,teaser)
+            VALUES(:section,:access,:title,:body,:usd_price,:mxn,:target,:media,:published,:preview,:teaser) RETURNING id""",**fields)
     if brief_id:
         await run(db,"UPDATE lina_web.briefs SET post=:pid WHERE id=:bid",pid=pid,bid=brief_id)
     if target and published:

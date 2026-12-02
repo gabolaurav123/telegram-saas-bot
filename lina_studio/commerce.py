@@ -61,9 +61,9 @@ async def checkout(request,db,studio,actor):
     require((pid is None or type(pid) is int and 0<pid<2**63) and (plan_id is None or type(plan_id) is int and 0<plan_id<2**63) and not (pid and plan_id),"Producto no válido.")
     if pid:
         post=await get_post(db,pid,actor)
-        require(post["published"] and post["access"]=="paid" and not post["owned"],"Este contenido ya está en tu biblioteca o no está a la venta.",409)
+        require(post["published"] and post["access"]=="paid" and not post["purchase_id"],"Este contenido ya está en tu biblioteca o no está a la venta.",409)
         title,days=post["title"],0
-        mxn,usd,stars=amount_for(post["mxn"],studio,plan)
+        mxn,usd,stars=amount_for(post["mxn"],studio,plan,post["usd_price"])
     else:
         selected=await row(db,"SELECT * FROM lina_web.plans WHERE id=:pid AND active AND NOT archived FOR SHARE",pid=plan_id)
         require(selected,"Este plan ya no está en venta.",404)

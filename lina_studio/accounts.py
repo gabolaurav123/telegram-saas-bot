@@ -8,7 +8,7 @@ import secrets
 from app.models.enums import Role
 from app.services.admins import get_role
 
-from .core import COOKIE, EXPIRY, answer, digest, endpoint, note, payload, pricing, require, row, rows, run, scalar, staff_version, string
+from .core import COOKIE, EXPIRY, answer, digest, endpoint, note, payload, pricing, require, row, rows, run, scalar, staff_session_stamp, staff_version, string
 from .analytics import edge_country
 from .plans import catalog_plans
 
@@ -104,19 +104,47 @@ async def login(request, db, studio, me):
     return await new_session(db,account["id"])
 
 
+async def verify_staff_password(db,studio,password,seed):
+    staff=await row(db,"SELECT id,password,staff_seed_version FROM lina_web.accounts WHERE staff FOR UPDATE")
+    override=staff["password"] if staff and staff["staff_seed_version"]==seed and seed else None
+    if override:
+        candidate=await password_hash(studio,password,override.split("$")[0])
+        valid=hmac.compare_digest(override,candidate)
+    else:
+        valid=hmac.compare_digest(digest(password),digest(os.environ.get("LINA_ADMIN_PASSWORD","")))
+    return bool(seed and valid),staff_session_stamp(seed,override)
+
+
 @endpoint("POST","admin/login")
 async def staff_login(request,db,studio,me):
     data=await payload(request)
     name=string(data,"username",140)
     password=string(data,"password",256,1,False)
     await studio.limit("staff-login:all",24,600)
-    stamp=staff_version()
     valid_name=hmac.compare_digest(digest(name),digest(os.environ.get("LINA_ADMIN_USER","")))
-    valid_password=hmac.compare_digest(digest(password),digest(os.environ.get("LINA_ADMIN_PASSWORD","")))
-    require(stamp and valid_name and valid_password,"Revisa el usuario y la contraseña de administración.",401)
+    valid_password,stamp=await verify_staff_password(db,studio,password,staff_version())
+    require(valid_name and valid_password,"Revisa el usuario y la contraseña de administración.",401)
     uid=await scalar(db,"""INSERT INTO lina_web.accounts(staff,password,alias) VALUES(true,'','Administración')
         ON CONFLICT(staff) WHERE staff DO UPDATE SET staff=true RETURNING id""")
     return await new_session(db,uid,staff_stamp=stamp)
+
+
+@endpoint("POST","admin/settings/password","admin")
+async def change_staff_password(request,db,studio,me):
+    require(me["staff"],"Inicia sesión con el usuario de administración para cambiar su contraseña.",403)
+    data=await payload(request)
+    new=string(data,"password",128,10,False)
+    require(new==data.get("repeat"),"Las contraseñas nuevas no coinciden.")
+    current=string(data,"current",256,1,False)
+    await studio.limit("staff-password",12,600)
+    seed=staff_version()
+    valid,_=await verify_staff_password(db,studio,current,seed)
+    require(valid,"Revisa tu contraseña actual.",403)
+    stored=await password_hash(studio,new)
+    await run(db,"UPDATE lina_web.accounts SET password=:pw,staff_seed_version=:seed WHERE id=:uid AND staff",
+              pw=stored,seed=seed,uid=me["id"])
+    await run(db,"DELETE FROM lina_web.sessions WHERE account=:uid",uid=me["id"])
+    return await new_session(db,me["id"],staff_stamp=staff_session_stamp(seed,stored))
 
 
 @endpoint("POST","logout")
@@ -133,7 +161,7 @@ async def change_account(request, db, studio, me):
     data = await payload(request)
     uid = me["id"]
     action = data.get("action")
-    require(not me["staff"] or action=="alias","Las credenciales del equipo se administran en Seenode.",403)
+    require(not me["staff"] or action=="alias","Puedes cambiar la contraseña del equipo en Administración → Ajustes.",403)
     if action == "alias":
         await run(db, "UPDATE lina_web.accounts SET alias=:alias WHERE id=:uid",alias=string(data,"alias",40,2),uid=uid)
     elif action == "link":
