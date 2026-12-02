@@ -1,6 +1,7 @@
 import secrets
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice, Message, PreCheckoutQuery
 from aiogram.dispatcher.event.bases import SkipHandler
@@ -9,9 +10,35 @@ from app.models.enums import Role
 from app.services.admins import get_role
 
 from .commerce import recompute_expiry, settle
-from .core import Problem, digest, note, row, run, scalar, website
+from .core import Problem, amount_for, digest, endpoint, note, pricing, require, row, run, scalar, website
 
 router=Router(name="lina_studio")
+
+
+def stars_invoice(title,payload,stars):
+    return {"title":title[:32],"description":("Lina Calof · "+title)[:255],"payload":payload,
+            "currency":"XTR","prices":[LabeledPrice(label=title[:32],amount=stars)],"provider_token":""}
+
+
+@endpoint("POST","admin/settings/stars/test","admin")
+async def test_stars_connection(request,db,studio,actor):
+    require(studio.settings.telegram_stars_enabled,"Telegram Stars está desactivado en el bot.",409)
+    await studio.limit("stars-test",8,300)
+    plan,_=await pricing(db,studio)
+    item=await row(db,"""SELECT title,mxn,usd_price FROM lina_web.posts
+        WHERE section='contenido' AND access='paid' AND published AND NOT removed AND target IS NULL
+        ORDER BY id DESC LIMIT 1""")
+    stars=amount_for(item["mxn"],studio,plan,item["usd_price"])[2] if item else 1
+    # A diagnostic payload cannot match an order. Its link stays on the server.
+    invoice=stars_invoice("Prueba de la tienda","linaw:test:"+secrets.token_urlsafe(16),stars)
+    try:
+        bot=await studio.bot.get_me(request_timeout=10)
+        require(bot.username and bot.username.casefold()==studio.username.casefold(),"La web y el bot usan cuentas de Telegram distintas.",409)
+        link=await studio.bot.create_invoice_link(**invoice,request_timeout=12)
+    except TelegramAPIError:
+        raise Problem(502,"Telegram no pudo emitir la factura de prueba. Revisa la conexión del bot.")
+    require(isinstance(link,str) and link.startswith("https://t.me/"),"Telegram no devolvió una factura válida.",502)
+    return {"bot":bot.username,"stars":stars,"currency":"XTR"}
 
 
 @router.message(Command("webcode"), F.chat.type=="private")
@@ -104,9 +131,8 @@ async def web_invoice(message: Message,command,session,studio):
         return
     await run(session,"UPDATE lina_web.orders SET payer=:tg WHERE id=:oid",tg=tg,oid=item["id"])
     await session.commit()
-    await studio.bot.send_invoice(chat_id=tg,title=item["title"][:32],description=("Lina Calof · "+item["title"])[:255],
-        payload=item["invoice"],currency="XTR",prices=[LabeledPrice(label=item["title"][:32],amount=item["stars"])],
-        provider_token="",start_parameter="webpay_"+token,protect_content=True)
+    await studio.bot.send_invoice(chat_id=tg,**stars_invoice(item["title"],item["invoice"],item["stars"]),
+                                  start_parameter="webpay_"+token,protect_content=True)
 
 
 @router.message(F.refunded_payment.invoice_payload.startswith("linaw:"))
