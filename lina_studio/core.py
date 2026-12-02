@@ -206,6 +206,12 @@ async def pricing(db, studio):
             "bank":bool(payments["bank"]),"paypal":bool(payments["paypal"]),"stars_enabled":studio.settings.telegram_stars_enabled}, payments
 
 
+def store_mxn_per_usd(monthly):
+    if monthly["mxn"]<=0 or monthly["usd"]<=0:
+        return None
+    return (Decimal(monthly["mxn"])/Decimal(monthly["usd"])).quantize(Decimal(".000001"),rounding=ROUND_HALF_UP)
+
+
 def amount_for(mxn, studio, monthly, usd_price=None):
     mxn = Decimal(mxn).quantize(CENT, rounding=ROUND_HALF_UP)
     usd = usd_price if usd_price is not None else (mxn * Decimal(monthly["usd"]) / Decimal(monthly["mxn"])).quantize(CENT, rounding=ROUND_HALF_UP)

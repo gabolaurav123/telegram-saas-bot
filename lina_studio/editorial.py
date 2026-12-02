@@ -1,6 +1,6 @@
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
-from .core import amount_for, endpoint, note, payload, pricing, require, row, rows, run, scalar, string
+from .core import CENT, amount_for, endpoint, note, payload, pricing, require, row, rows, run, scalar, store_mxn_per_usd, string
 from .photos import bitmap
 
 POST_COLS = "p.id,p.section,p.access,p.title,p.body,p.teaser,p.preview_media,p.art,p.usd_price,p.mxn,p.target,p.published,p.removed,p.tg_chat,p.tg_message,p.tg_file,p.tg_type,p.tg_size,p.media,p.created_at"
@@ -74,7 +74,7 @@ async def catalog(request,db,studio,actor):
         WHERE NOT p.removed AND (:all OR p.section=:section) AND (p.published OR :admin OR EXISTS(SELECT 1 FROM lina_web.orders o WHERE o.account=:uid AND o.post=p.id AND o.state='paid'))
         AND (p.target IS NULL OR p.target=:uid OR :admin) AND p.id<:cursor
         AND (p.section<>'galeria' OR :admin)
-        AND (NOT :store OR (p.section='contenido' AND p.target IS NULL AND p.published))
+        AND (NOT :store OR (p.section='contenido' AND p.target IS NULL AND (p.published OR :admin)))
         AND (:kind='all' OR (:kind='photo' AND m.mime LIKE 'image/%') OR (:kind='video' AND m.mime LIKE 'video/%'))
         AND (p.section<>'vip' OR :vip OR :admin) ORDER BY p.id DESC LIMIT 31""",
         uid=uid,section=section,all=section=="all",admin=admin,cursor=cursor,vip=bool(actor and actor["archive"]),store=storefront,kind=kind)
@@ -141,6 +141,35 @@ async def new_brief(request,db,studio,actor):
     return {"ok":True}
 
 
+def product_price(value, currency):
+    try:
+        amount=Decimal(str(value))
+        valid=amount.is_finite() and 0<amount<=100000 and amount==amount.quantize(CENT)
+    except (InvalidOperation, ValueError):
+        valid=False
+    require(valid,f"Escribe un precio en {currency} entre 0.01 y 100,000 con hasta dos decimales.")
+    return amount.quantize(CENT)
+
+
+async def post_prices(data, original, db, studio):
+    if "mxn" in data:
+        # Existing clients can supply their already agreed fixed pair.
+        mxn=product_price(data["mxn"],"MXN")
+        usd=data.get("usd_price",original["usd_price"] if original else None)
+        return mxn,product_price(usd,"USD") if usd not in (None,"") else None
+    if "usd_price" not in data and original and original["access"]=="paid":
+        return original["mxn"],original["usd_price"]
+    usd=product_price(data.get("usd_price"),"USD")
+    plan,_=await pricing(db,studio)
+    rate=store_mxn_per_usd(plan)
+    require(rate,"La conversión a pesos no está disponible. Vuelve a intentar en unos minutos.",503)
+    mxn=(usd*rate).quantize(CENT,rounding=ROUND_HALF_UP)
+    require(0<mxn<=100000,"El precio convertido debe estar entre $0.01 y $100,000 MXN.")
+    if "quoted_mxn" in data:
+        require(mxn==product_price(data["quoted_mxn"],"MXN"),"La conversión cambió. Revisa el importe en pesos y guarda de nuevo.",409)
+    return mxn,usd
+
+
 @endpoint("POST","admin/posts","admin")
 @endpoint("POST",r"admin/posts/{pid:\d+}","admin")
 async def edit(request,db,studio,actor):
@@ -152,21 +181,7 @@ async def edit(request,db,studio,actor):
     section=data.get("section")
     require(section in CATALOG_SECTIONS,"Elige una sección.")
     access={"vip":"vip","contenido":"paid"}.get(section,"public")
-    try:
-        mxn=Decimal(str(data.get("mxn") or 0)).quantize(Decimal(".01"))
-    except (InvalidOperation,ValueError):
-        mxn=Decimal(-1)
-    require(mxn.is_finite() and (access!="paid" or 0<mxn<=100000),"Elige un precio válido en MXN.")
-    usd_price=original["usd_price"] if original and access=="paid" else None
-    if "usd_price" in data or access!="paid":
-        raw=data.get("usd_price")
-        usd_price=None
-        if access=="paid" and raw not in (None,""):
-            try:
-                usd_price=Decimal(str(raw)).quantize(Decimal(".01"))
-            except (InvalidOperation,ValueError):
-                usd_price=Decimal(0)
-            require(usd_price.is_finite() and 0<usd_price<=100000,"Elige un precio válido en USD.")
+    mxn,usd_price=await post_prices(data,original,db,studio) if access=="paid" else (Decimal(0),None)
     remove_file=data.get("remove_file") is True
     require(not remove_file or not data.get("media"),"Elige reemplazar o quitar el archivo.")
     media=int(data.get("media") or 0) or (original["media"] if original and not remove_file else None)

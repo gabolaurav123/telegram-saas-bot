@@ -8,7 +8,7 @@ import secrets
 from app.models.enums import Role
 from app.services.admins import get_role
 
-from .core import COOKIE, EXPIRY, answer, digest, endpoint, note, payload, pricing, require, row, rows, run, scalar, staff_session_stamp, staff_version, string
+from .core import COOKIE, EXPIRY, answer, digest, endpoint, note, payload, pricing, store_mxn_per_usd, require, row, rows, run, scalar, staff_session_stamp, staff_version, string
 from .analytics import edge_country
 from .plans import catalog_plans
 
@@ -61,7 +61,7 @@ async def home(request, db, studio, me):
         AND p.target IS NULL AND m.mime LIKE 'image/%'""")
     if cover:
         cover["url"]=f"/studio-api/posts/{cover['id']}/media" if cover.pop("media") else None
-    return {"me":me,"plan":next((p for p in plans if p["id"]==1),None),"plans":plans,"bot":studio.username,"cover":cover,"telegram_available":await available(db),
+    return {"store_mxn_per_usd":store_mxn_per_usd(base),"me":me,"plan":next((p for p in plans if p["id"]==1),None),"plans":plans,"bot":studio.username,"cover":cover,"telegram_available":await available(db),
             "payments":{"bank":bool(payments["bank"]),"paypal":bool(payments["paypal"]),"stars_enabled":studio.settings.telegram_stars_enabled}}
 
 
