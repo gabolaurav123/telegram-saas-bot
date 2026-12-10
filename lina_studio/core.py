@@ -142,10 +142,12 @@ class Studio:
         async with self.init_lock:
             if not self.ready:
                 async with self.factory.begin() as db:
+                    from .creators import initialize_program
                     await run(db, "SELECT pg_advisory_xact_lock(647013210)")
                     for statement in Path(__file__).with_name("schema.sql").read_text(encoding="utf-8").split(";"):
                         if statement.strip():
                             await run(db, statement)
+                    await initialize_program(db)
                 self.ready = True
 
     async def limit(self, bucket, count, seconds):
@@ -224,7 +226,7 @@ async def note(db, uid, body):
 
 
 def install(app, factory, bot, settings, username):
-    from . import accounts, analytics, commerce, editorial, invites, media, paypal, plans, telegram  # register route definitions
+    from . import accounts, analytics, commerce, creators, editorial, invites, media, paypal, plans, telegram  # register route definitions
     studio = Studio(factory, bot, settings, username)
     def wrap(handler, level):
         async def handle(request):
