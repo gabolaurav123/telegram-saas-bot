@@ -165,3 +165,16 @@ CREATE TABLE IF NOT EXISTS lina_web.creator_activity (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS creator_activity_application ON lina_web.creator_activity(application,id DESC);
+CREATE TABLE IF NOT EXISTS lina_web.creator_prospects (
+ id text PRIMARY KEY, nombre text NOT NULL, organizacion text NOT NULL, tipo text NOT NULL,
+ pais text NOT NULL, nicho text NOT NULL, motivo text NOT NULL, canal text NOT NULL CHECK (canal IN ('Correo','Telegram','WhatsApp')),
+ destino text NOT NULL, fuente text NOT NULL, perfil text NOT NULL, idioma text NOT NULL, verificado date,
+ segmento text NOT NULL, score integer NOT NULL, asunto text NOT NULL, mensaje text NOT NULL,
+ grupo text NOT NULL CHECK (grupo IN ('Creadores','Agencias')), orden integer NOT NULL, prioridad text NOT NULL,
+ busqueda text NOT NULL, estado text NOT NULL DEFAULT 'Pendiente'
+ CHECK (estado IN ('Pendiente','En conversación','Seguimiento','Sin interés','No contactar')),
+ revision integer NOT NULL DEFAULT 1, estado_por bigint REFERENCES lina_web.accounts(id) ON DELETE SET NULL,
+ estado_fecha timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS creator_prospect_destination ON lina_web.creator_prospects(canal,lower(destino));
+CREATE INDEX IF NOT EXISTS creator_prospect_order ON lina_web.creator_prospects(grupo,orden,id);

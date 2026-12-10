@@ -226,7 +226,7 @@ async def note(db, uid, body):
 
 
 def install(app, factory, bot, settings, username):
-    from . import accounts, analytics, commerce, creators, editorial, invites, media, paypal, plans, telegram  # register route definitions
+    from . import accounts, analytics, commerce, creators, editorial, invites, media, paypal, plans, prospects, telegram  # register route definitions
     studio = Studio(factory, bot, settings, username)
     def wrap(handler, level):
         async def handle(request):
