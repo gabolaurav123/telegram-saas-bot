@@ -24,6 +24,13 @@ def admin_menu_keyboard(
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     permissions = permissions_for(role)
+    if role == Role.READ_ONLY:
+        if mini_app_admin_url:
+            builder.button(text=_admin_text(language, "Abrir panel del club", "Open club panel", "Abrir painel do clube"),
+                           web_app=WebAppInfo(url=mini_app_admin_url))
+        builder.button(text=_admin_text(language, "Estadísticas", "Statistics", "Estatísticas"), callback_data="adm:stats")
+        builder.adjust(1)
+        return builder.as_markup()
     if permissions.review_payments or permissions.support:
         builder.button(
             text=_admin_text(language, "Operacion", "Operations", "Operacao"),
@@ -53,9 +60,9 @@ def admin_menu_keyboard(
             text=_admin_text(language, "Sistema", "System", "Sistema"),
             callback_data="adm:section:system",
         )
-    if mini_app_admin_url and permissions.view_stats:
+    if mini_app_admin_url:
         builder.button(
-            text=_admin_text(language, "Abrir Mini App", "Open Mini App", "Abrir Mini App"),
+            text=_admin_text(language, "Abrir panel del club", "Open club panel", "Abrir painel do clube"),
             web_app=WebAppInfo(url=mini_app_admin_url),
         )
     builder.button(

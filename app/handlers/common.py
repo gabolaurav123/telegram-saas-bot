@@ -88,7 +88,7 @@ async def cb_main_menu(callback: CallbackQuery, session: AsyncSession, settings:
 async def cb_main_miniapp(callback: CallbackQuery, session: AsyncSession, settings: Settings) -> None:
     user = await get_or_create_user(session, callback.from_user)
     if settings.mini_app_client_url:
-        await callback.answer("Abre el boton Mini App del menu.", show_alert=True)
+        await callback.answer(t(user.preferred_language, "miniapp.open"), show_alert=True)
         return
     await callback.answer(
         t(user.preferred_language, "miniapp.missing"),

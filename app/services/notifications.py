@@ -15,7 +15,7 @@ from app.models.admin import Admin
 from app.models.enums import ProofKind
 from app.models.membership import Membership
 from app.models.payment_request import PaymentRequest
-from app.services.admins import list_admins
+from app.services.admins import list_admins, permissions_for
 from app.utils.text import h, money
 from app.utils.time import human_datetime
 
@@ -40,7 +40,7 @@ async def notify_admins_about_payment(
     request: PaymentRequest,
     settings: Settings,
 ) -> None:
-    chat_ids = await admin_chat_ids(session, settings)
+    chat_ids = await admin_chat_ids(session, settings, permission="review_payments")
     if not chat_ids:
         logger.warning("No admin chat IDs configured for payment notifications")
         return
@@ -84,13 +84,13 @@ async def notify_admins_about_payment(
             logger.exception("Could not notify admin chat %s about payment %s", chat_id, request.id)
 
 
-async def admin_chat_ids(session: AsyncSession, settings: Settings) -> list[int]:
+async def admin_chat_ids(session: AsyncSession, settings: Settings, *, permission: str | None = None) -> list[int]:
     admins: list[Admin] = await list_admins(session)
     return _unique_chat_ids(
         [
             settings.admin_notification_chat_id,
             *settings.owner_ids,
-            *(admin.telegram_id for admin in admins),
+            *(admin.telegram_id for admin in admins if permission is None or getattr(permissions_for(admin.role), permission)),
         ]
     )
 

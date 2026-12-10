@@ -1,109 +1,148 @@
 <!doctype html>
 <html lang="es">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#101514">
-  <title>Premium</title>
-  <link rel="stylesheet" href="/assets/app.css">
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="/assets/client.js" defer></script>
-</head>
-<body class="client-app">
-  <div class="app-shell">
-    <header class="topbar">
-      <div class="brand-lockup">
-        <div class="brand-mark" aria-hidden="true">L</div>
-        <div>
-          <p class="eyebrow">MEMBRESIAS</p>
-          <h1 id="brand-name">Premium</h1>
-        </div>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#291825" />
+    <title>Lina Calof Club · Mi club</title>
+    <link rel="stylesheet" href="/assets/app.css" />
+    <link rel="stylesheet" href="/assets/client.css" />
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="/assets/club.js" defer></script>
+    <script src="/assets/client.js" defer></script>
+  </head>
+  <body class="club-client">
+    <svg class="club-icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="i-club" viewBox="0 0 24 24">
+        <path d="m3.5 10 8.5-7 8.5 7v9a2 2 0 0 1-2 2h-4v-7h-5v7h-4a2 2 0 0 1-2-2z" />
+      </symbol>
+      <symbol id="i-plans" viewBox="0 0 24 24">
+        <rect x="3" y="4" width="7" height="7" rx="2" />
+        <rect x="14" y="4" width="7" height="7" rx="2" />
+        <rect x="3" y="15" width="7" height="5" rx="2" />
+        <rect x="14" y="15" width="7" height="5" rx="2" />
+      </symbol>
+      <symbol id="i-payments" viewBox="0 0 24 24">
+        <path d="M6 3h12v18l-3-1.8-3 1.8-3-1.8L6 21zM9 8h6m-6 4h6" />
+      </symbol>
+      <symbol id="i-help" viewBox="0 0 24 24">
+        <path
+          d="M20.5 15a3.5 3.5 0 0 1-3.5 3.5H9L3.5 21V7.5A3.5 3.5 0 0 1 7 4h10a3.5 3.5 0 0 1 3.5 3.5zM8 9h8m-8 4h5"
+        />
+      </symbol>
+      <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6" /></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 8a8 8 0 1 0 .2 7M20 3v5h-5" /></symbol>
+      <symbol id="i-language" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <ellipse cx="12" cy="12" rx="4" ry="9" />
+        <path d="M3 12h18" />
+      </symbol>
+      <symbol id="i-link" viewBox="0 0 24 24">
+        <path d="m10 8 2-2a4.2 4.2 0 1 1 6 6l-3 3m-1 1-2 2a4.2 4.2 0 1 1-6-6l3-3m0 6 6-6" />
+      </symbol>
+      <symbol id="i-ticket" viewBox="0 0 24 24">
+        <path
+          d="M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4zm12 0v1m0 2v2m0 2v1"
+        />
+      </symbol>
+    </svg>
+    <header class="club-mast">
+      <div class="club-width club-mast-inner">
+        <span class="club-brand" id="brand-name">Lina Calof Club</span>
+        <label class="club-lang" id="language-control" hidden
+          ><svg class="club-icon" aria-hidden="true"><use href="#i-language" /></svg
+          ><select id="language-select" aria-label="Idioma"></select
+        ></label>
       </div>
-      <label class="language-control" title="Idioma">
-        <span class="sr-only">Idioma</span>
-        <select id="language-select" aria-label="Idioma"></select>
-      </label>
     </header>
-
-    <main>
-      <section id="loading-view" class="state-view">
-        <div class="spinner" aria-hidden="true"></div>
-        <p>Preparando tu cuenta...</p>
+    <main class="club-width club-main">
+      <section id="loading-view" class="club-state" role="status">
+        <div class="club-spinner" aria-hidden="true"></div>
+        <p data-i18n="loading">Abriendo tu club…</p>
       </section>
-
-      <section id="error-view" class="state-view" hidden>
-        <div class="status-symbol">!</div>
-        <h2>No pudimos abrir tu cuenta</h2>
-        <p id="error-message">Abre esta Mini App desde Telegram.</p>
-        <a id="open-bot-link" class="button primary" href="https://t.me/">Abrir el bot</a>
+      <section id="error-view" class="club-state" hidden>
+        <h1 data-i18n="errorTitle">Abre tu cuenta en Telegram</h1>
+        <p id="error-message"></p>
+        <div class="club-actions">
+          <a id="open-bot-link" class="club-button" href="/open-bot" data-i18n="openBot">Abrir el bot</a
+          ><button id="retry-load" type="button" class="club-button club-outline" data-i18n="retry">
+            Reintentar
+          </button>
+        </div>
       </section>
-
       <div id="app-view" hidden>
-        <section class="welcome-band">
-          <div>
-            <p class="eyebrow light">TU ESPACIO PREMIUM</p>
-            <h2 id="welcome-title">Hola</h2>
-            <p id="welcome-copy">Gestiona tu acceso en pocos pasos.</p>
+        <section id="tab-home" class="club-panel" aria-labelledby="home-title">
+          <div class="club-pass">
+            <div class="club-orbit" aria-hidden="true"></div>
+            <div class="club-pass-body">
+              <p class="club-kicker" id="hero-eyebrow"></p>
+              <h1 id="home-title" tabindex="-1"></h1>
+              <p class="club-pass-sub" id="hero-sub"></p>
+              <div id="hero-actions"></div>
+            </div>
           </div>
-          <button class="button accent" type="button" data-tab-target="plans">Comprar membresia</button>
+          <div id="home-content"></div>
         </section>
-
-        <nav class="tabbar" aria-label="Secciones">
-          <button class="tab active" type="button" data-tab-target="home">Inicio</button>
-          <button class="tab" type="button" data-tab-target="plans">Planes</button>
-          <button class="tab" type="button" data-tab-target="support">Soporte</button>
-        </nav>
-
-        <section id="tab-home" class="tab-panel active">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">ESTADO</p>
-              <h2>Tu membresia</h2>
-            </div>
-            <span id="membership-count" class="count-badge">0</span>
-          </div>
-          <div id="membership-list" class="stack-list"></div>
-
-          <div class="section-heading compact-top">
-            <div>
-              <p class="eyebrow">RECOMENDADO</p>
-              <h2>Acceso disponible</h2>
-            </div>
-          </div>
-          <div id="featured-plan"></div>
+        <section id="tab-plans" class="club-panel" aria-labelledby="plans-title" hidden>
+          <header class="club-page-heading">
+            <h1 id="plans-title" data-i18n="plansTitle" tabindex="-1">Planes del club</h1>
+            <p data-i18n="plansIntro">Elige un plan y continúa el pago en el chat del bot.</p>
+          </header>
+          <div id="plans-list" class="club-grid"></div>
         </section>
-
-        <section id="tab-plans" class="tab-panel">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">CATALOGO</p>
-              <h2>Elige tu plan</h2>
-            </div>
+        <section id="tab-payments" class="club-panel" aria-labelledby="payments-title" hidden>
+          <header class="club-page-heading">
+            <h1 id="payments-title" data-i18n="paymentsTitle" tabindex="-1">Mis pagos</h1>
+            <p data-i18n="paymentsIntro">Revisa tus diez solicitudes más recientes.</p>
+          </header>
+          <div class="club-pay-toolbar">
+            <button id="refresh-payments" type="button" class="club-text">
+              <svg class="club-icon" aria-hidden="true"><use href="#i-refresh" /></svg
+              ><span data-i18n="refresh">Actualizar</span>
+            </button>
           </div>
-          <p class="section-intro">El precio, la duracion y los metodos disponibles se muestran antes de pagar.</p>
-          <div id="plans-list" class="plans-grid"></div>
+          <div id="payments-list" class="club-list"></div>
         </section>
-
-        <section id="tab-support" class="tab-panel">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">AYUDA PRIVADA</p>
-              <h2>Habla con soporte</h2>
+        <section id="tab-support" class="club-panel" aria-labelledby="support-title" hidden>
+          <header class="club-page-heading">
+            <h1 id="support-title" data-i18n="helpTitle" tabindex="-1">Ayuda del club</h1>
+            <p data-i18n="helpIntro">Escríbenos por aquí. Recibirás la respuesta en el chat del bot.</p>
+          </header>
+          <form id="support-form" class="club-form">
+            <label for="support-message" data-i18n="message">Tu mensaje</label>
+            <textarea id="support-message" rows="4" maxlength="3000" minlength="2" required></textarea>
+            <div class="club-form-footer">
+              <span id="support-count">0 / 3000</span
+              ><button id="send-support" class="club-button" type="submit" data-i18n="send">
+                Enviar mensaje
+              </button>
             </div>
-          </div>
-          <p class="section-intro">Escribe tu consulta. Un administrador la recibira en Telegram y podra responderte directamente.</p>
-          <form id="support-form" class="support-form">
-            <label for="support-message">Tu mensaje</label>
-            <textarea id="support-message" rows="6" maxlength="3000" placeholder="Describe lo que necesitas..." required></textarea>
-            <div class="form-footer">
-              <span id="support-count">0 / 3000</span>
-              <button class="button primary" type="submit">Enviar a soporte</button>
-            </div>
+            <p id="support-feedback" class="club-inline-status" role="status" hidden></p>
           </form>
+          <div id="help-links" class="club-help-links"></div>
         </section>
       </div>
     </main>
-  </div>
-  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-</body>
+    <nav id="club-nav" class="club-nav" aria-label="Secciones del club" hidden>
+      <div class="club-width">
+        <button data-tab="home" type="button" aria-current="page">
+          <svg class="club-icon" aria-hidden="true"><use href="#i-club" /></svg
+          ><span data-i18n="home">Mi club</span>
+        </button>
+        <button data-tab="plans" type="button">
+          <svg class="club-icon" aria-hidden="true"><use href="#i-plans" /></svg
+          ><span data-i18n="plans">Planes</span>
+        </button>
+        <button data-tab="payments" type="button">
+          <svg class="club-icon" aria-hidden="true"><use href="#i-payments" /></svg
+          ><span data-i18n="payments">Pagos</span>
+        </button>
+        <button data-tab="support" type="button">
+          <svg class="club-icon" aria-hidden="true"><use href="#i-help" /></svg
+          ><span data-i18n="help">Ayuda</span>
+        </button>
+      </div>
+    </nav>
+    <div hidden id="toast" class="club-toast" role="status" aria-live="polite"></div>
+  </body>
 </html>

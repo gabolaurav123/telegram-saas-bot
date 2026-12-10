@@ -65,7 +65,7 @@ async def cmd_settings(
 ) -> None:
     user = await get_or_create_user(session, message.from_user)
     try:
-        role = await require_role(session, user.telegram_id, settings, Role.MODERATOR)
+        role = await require_role(session, user.telegram_id, settings, Role.READ_ONLY)
     except PermissionError:
         await message.answer("No tienes permisos para abrir el panel administrativo.")
         return
@@ -85,7 +85,7 @@ async def cb_admin_menu(
 ) -> None:
     user = await get_or_create_user(session, callback.from_user)
     try:
-        role = await require_role(session, user.telegram_id, settings, Role.MODERATOR)
+        role = await require_role(session, user.telegram_id, settings, Role.READ_ONLY)
     except PermissionError:
         await callback.answer("Sin permisos.", show_alert=True)
         return
@@ -171,7 +171,7 @@ async def cb_admin_language_set(callback: CallbackQuery, session: AsyncSession, 
 @router.callback_query(F.data == "adm:miniapp")
 async def cb_admin_miniapp(callback: CallbackQuery, settings: Settings) -> None:
     if settings.mini_app_admin_url:
-        await callback.answer("Abre el boton Admin Mini App del panel.", show_alert=True)
+        await callback.answer("Pulsa «Panel del club» junto al campo de mensaje.", show_alert=True)
         return
     await callback.answer(
         "Admin Mini App no configurada. Define MINI_APP_ADMIN_URL en Seenode con una URL HTTPS.",

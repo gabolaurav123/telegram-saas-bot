@@ -1,0 +1,628 @@
+.club-client {
+  --club-ink: #301d2a;
+  --club-muted: #725e68;
+  --club-paper: #fcf7f1;
+  --club-line: #dfd2c9;
+  --club-plum: #301827;
+  --club-coral: #ffb6a9;
+  --club-red: #9d413b;
+  background: var(--club-paper);
+  color: var(--club-ink);
+  margin: 0;
+  font:
+    15px/1.5 system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+}
+.club-client *,
+.club-client *::after,
+.club-client *::before {
+  box-sizing: border-box;
+}
+.club-client [hidden] {
+  display: none !important;
+}
+.club-client :is(button, input, select, textarea) {
+  font: inherit;
+}
+.club-client :is(button, a, select, textarea):focus-visible {
+  outline: 3px solid #bd554c;
+  outline-offset: 3px;
+}
+.club-client button {
+  cursor: pointer;
+}
+.club-client button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+.club-client h1,
+.club-client h2,
+.club-client h3,
+.club-client p {
+  margin: 0;
+}
+.club-client h1:focus,
+.club-client h2:focus {
+  outline: none;
+}
+.club-client .club-width {
+  width: min(100%, 840px);
+  margin-inline: auto;
+}
+.club-icons {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+.club-icon {
+  width: 1.22em;
+  height: 1.22em;
+  display: inline-block;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.club-mast {
+  background: var(--club-paper);
+  border-bottom: 1px solid var(--club-line);
+  padding-top: max(env(safe-area-inset-top), var(--tg-content-safe-area-inset-top, 0px));
+}
+.club-mast-inner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px clamp(16px, 4.5vw, 40px);
+  min-height: 69px;
+}
+.club-brand {
+  font:
+    italic 500 clamp(20px, 4.7vw, 27px) / 1.12 Georgia,
+    "Times New Roman",
+    serif;
+  letter-spacing: -0.055em;
+  overflow-wrap: anywhere;
+}
+.club-lang {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  color: var(--club-ink);
+}
+.club-lang select {
+  border: 0;
+  cursor: pointer;
+  min-height: 44px;
+  color: inherit;
+  background: transparent;
+  font-size: 13px;
+  max-width: 105px;
+}
+.club-main {
+  padding: clamp(15px, 3.2vw, 30px) clamp(16px, 4.5vw, 40px)
+    calc(108px + max(env(safe-area-inset-bottom), var(--tg-content-safe-area-inset-bottom, 0px)));
+}
+.club-state {
+  min-height: 55vh;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 1rem;
+  max-width: 520px;
+}
+.club-state h1,
+.club-page-heading h1 {
+  font:
+    500 clamp(35px, 7vw, 55px) / 1.05 Georgia,
+    serif;
+  letter-spacing: -0.055em;
+}
+.club-state p,
+.club-page-heading p,
+.club-muted {
+  color: var(--club-muted);
+}
+.club-state p,
+.club-desc,
+.club-list p {
+  overflow-wrap: anywhere;
+}
+.club-spinner {
+  border: 3px solid var(--club-line);
+  border-top-color: #a94850;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  animation: club-spin 1s linear infinite;
+}
+.club-pass {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #2a1424;
+  color: #fff6ea;
+  min-height: clamp(245px, 43vw, 320px);
+  display: grid;
+  align-content: center;
+}
+.club-orbit {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background-image:
+    linear-gradient(90deg, rgba(39, 15, 31, 0.96) 0%, rgba(39, 15, 31, 0.85) 40%, rgba(39, 15, 31, 0.1) 77%),
+    url("/assets/club-camellia.webp");
+  background-repeat: no-repeat;
+  background-position:
+    center,
+    right center;
+  background-size:
+    cover,
+    auto 140%;
+}
+.club-pass-body {
+  position: relative;
+  max-width: 77%;
+  padding: clamp(22px, 5vw, 44px);
+}
+.club-pass .club-kicker {
+  color: #ffc1b2;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.105em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+.club-pass h1 {
+  font:
+    normal clamp(35px, 7vw, 59px) / 1.01 Georgia,
+    serif;
+  letter-spacing: -0.055em;
+  margin: 12px 0;
+  max-width: 11em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.club-pass-sub {
+  font-size: clamp(13px, 2.2vw, 16px);
+  line-height: 1.45;
+  color: #f1e2db;
+  max-width: 34ch;
+  text-wrap: pretty;
+}
+.club-pass #hero-actions {
+  margin-top: 20px;
+}
+.club-client .club-button,
+.club-client .club-text {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  text-decoration: none;
+  font-weight: 675;
+  line-height: 1.2;
+  min-height: 44px;
+  max-width: 100%;
+  text-align: center;
+}
+.club-button {
+  color: #fff;
+  background: var(--club-plum);
+  padding: 11px 18px;
+  border-radius: 40px;
+  font-size: 14px;
+}
+.club-pass .club-button {
+  background: var(--club-coral);
+  color: #321728;
+}
+.club-client .club-outline {
+  box-shadow: inset 0 0 0 1px #c7b6bc;
+  background: transparent;
+  color: var(--club-ink);
+}
+.club-text {
+  padding: 2px 0;
+  color: #82323b;
+  background: transparent;
+  font-size: 14px;
+}
+.club-text:where(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+.club-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+}
+.club-heading {
+  margin: 27px 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.club-heading h2 {
+  font:
+    normal clamp(24px, 4.7vw, 33px) / 1.13 Georgia,
+    serif;
+  letter-spacing: -0.045em;
+}
+.club-page-heading {
+  padding: 8px 0 21px;
+}
+.club-page-heading p {
+  margin-top: 10px;
+  max-width: 53ch;
+}
+.club-list,
+.club-grid {
+  display: grid;
+  gap: 12px;
+}
+.club-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
+}
+.club-card,
+.club-form,
+.club-empty {
+  background: #fffdf9;
+  border: 1px solid var(--club-line);
+  border-radius: 15px;
+  min-width: 0;
+}
+.club-card,
+.club-form {
+  padding: clamp(16px, 3vw, 24px);
+}
+.club-card {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.club-card h3,
+.club-card h2 {
+  font:
+    500 24px/1.14 Georgia,
+    serif;
+  letter-spacing: -0.04em;
+}
+.club-card h2 {
+  font-size: 28px;
+}
+.club-desc {
+  white-space: pre-line;
+  color: #5b4753;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.club-meta,
+.club-inline-status {
+  font-size: 13px;
+  color: var(--club-muted);
+}
+.club-price {
+  font-weight: 660;
+  font-size: 22px;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.club-plan-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  width: 100%;
+}
+.club-tags,
+.club-member-actions,
+.club-help-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.club-tag {
+  border: 1px solid var(--club-line);
+  border-radius: 30px;
+  padding: 3px 9px;
+  background: #faf3ee;
+  color: #5d4551;
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.club-state-tag {
+  align-self: flex-start;
+  font-size: 12px;
+  font-weight: 650;
+  background: #f1e5dd;
+  color: #714b3d;
+  padding: 4px 9px;
+  border-radius: 30px;
+}
+.club-state-tag.good {
+  background: #e5eee6;
+  color: #35513a;
+}
+.club-state-tag.attention {
+  background: #f7e5d2;
+  color: #75411e;
+}
+.club-state-tag.closed {
+  background: #f1dddd;
+  color: #873b44;
+}
+.club-plan-action {
+  margin-top: auto;
+  padding-top: 4px;
+  width: 100%;
+}
+.club-plan-action .club-button {
+  width: 100%;
+}
+.club-member-actions {
+  width: 100%;
+}
+.club-invites {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.club-invite {
+  text-align: left;
+  overflow-wrap: anywhere;
+  justify-self: start;
+}
+.club-pay-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin: -12px 0 6px;
+}
+.club-list .club-payment {
+  display: block;
+}
+.club-payment summary {
+  min-height: 50px;
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 10px;
+  align-items: start;
+  list-style: none;
+}
+.club-payment summary::-webkit-details-marker {
+  display: none;
+}
+.club-payment summary:focus-visible {
+  outline: 3px solid #bd554c;
+  outline-offset: 5px;
+}
+.club-payment .club-payment-name {
+  font-size: 16px;
+  font-weight: 675;
+  line-height: 1.4;
+}
+.club-payment .club-pay-meta {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  color: var(--club-muted);
+}
+.club-payment .club-state-tag {
+  max-width: 128px;
+  text-align: right;
+}
+.club-pay-details {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid var(--club-line);
+  padding: 13px 0 0;
+  margin-top: 12px;
+}
+.club-pay-details p {
+  line-height: 1.45;
+  font-size: 14px;
+}
+.club-payment .club-status-action {
+  align-self: start;
+  justify-self: start;
+}
+.club-pay-summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.club-chevron {
+  width: 9px;
+  height: 9px;
+  border: solid currentColor;
+  border-width: 0 1.4px 1.4px 0;
+  transform: rotate(-45deg);
+  display: inline-block;
+  flex: none;
+}
+details[open] .club-chevron {
+  transform: rotate(45deg);
+}
+.club-empty {
+  padding: 21px;
+  color: var(--club-muted);
+}
+.club-empty strong {
+  display: block;
+  font-weight: 650;
+  color: var(--club-ink);
+  margin-bottom: 4px;
+}
+.club-empty .club-text {
+  margin-top: 5px;
+}
+.club-form {
+  display: grid;
+  gap: 10px;
+}
+.club-form label {
+  font-weight: 650;
+}
+.club-form textarea {
+  width: 100%;
+  max-width: 100%;
+  resize: vertical;
+  min-height: 96px;
+  border: 1px solid #cbbbc0;
+  border-radius: 10px;
+  background: white;
+  padding: 12px;
+  color: var(--club-ink);
+  line-height: 1.4;
+}
+.club-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.club-form-footer > span {
+  font-size: 13px;
+  color: var(--club-muted);
+}
+.club-help-links {
+  margin-top: 13px;
+  gap: 6px 18px;
+}
+.club-nav {
+  position: fixed;
+  bottom: 0;
+  inset-inline: 0;
+  z-index: 10;
+  background: #fcf8f2;
+  border-top: 1px solid var(--club-line);
+  padding-bottom: max(env(safe-area-inset-bottom), var(--tg-content-safe-area-inset-bottom, 0px));
+}
+.club-nav > div {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+.club-nav button {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 4px;
+  min-height: 66px;
+  color: #725c67;
+  background: transparent;
+  border: 0;
+  font-size: 12px;
+  font-weight: 600;
+  position: relative;
+}
+.club-nav button .club-icon {
+  width: 21px;
+  height: 21px;
+}
+.club-nav button[aria-current] {
+  color: #743543;
+}
+.club-nav button[aria-current]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: calc(50% - 16px);
+  width: 32px;
+  height: 3px;
+  background: #9c4750;
+  border-radius: 0 0 3px 3px;
+}
+.club-toast {
+  position: fixed;
+  z-index: 14;
+  bottom: calc(75px + max(env(safe-area-inset-bottom), var(--tg-content-safe-area-inset-bottom, 0px)));
+  left: 50%;
+  transform: translateX(-50%);
+  background: #36202c;
+  color: #fff7ee;
+  border-radius: 10px;
+  box-shadow: 0 5px 30px #32172430;
+  padding: 11px 16px;
+  max-width: min(90vw, 540px);
+  width: max-content;
+  line-height: 1.42;
+  font-size: 14px;
+}
+@keyframes club-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes club-appear {
+  from {
+    opacity: 0.45;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .club-panel:not([hidden]) {
+    animation: club-appear 0.3s ease-out;
+  }
+  .club-button {
+    transition: transform 0.18s ease;
+  }
+  .club-button:active {
+    transform: translateY(1px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .club-spinner {
+    animation: none;
+  }
+}
+@media (max-width: 380px) {
+  .club-pass-body {
+    max-width: 87%;
+    padding: 20px;
+  }
+  .club-orbit {
+    background-position:
+      center,
+      68% center;
+    background-image:
+      linear-gradient(90deg, rgba(39, 15, 31, 0.98) 0%, rgba(39, 15, 31, 0.84) 50%, rgba(39, 15, 31, 0.22)),
+      url("/assets/club-camellia.webp");
+  }
+  .club-payment .club-state-tag {
+    max-width: 105px;
+  }
+  .club-brand {
+    font-size: 22px;
+  }
+}
+@media (min-width: 880px) {
+  .club-nav > div {
+    max-width: 660px;
+  }
+  .club-main {
+    padding-top: 30px;
+  }
+  .club-nav button {
+    min-height: 70px;
+  }
+}

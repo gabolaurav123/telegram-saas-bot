@@ -13,9 +13,16 @@ from app.keyboards.admin import admin_menu_keyboard
 from app.middlewares.user_ban import UserBanMiddleware
 from app.models.enums import DeliveryStatus, Role, UserStatus
 from app.services import support as support_service
+from app.services.telegram_ui import sync_chat_menu
 
 
 class AdminNavigationTests(unittest.TestCase):
+    def test_read_only_chat_panel_has_a_working_mini_app_and_stats(self) -> None:
+        markup = admin_menu_keyboard(Role.READ_ONLY, "https://club.example/admin")
+        buttons = [button for row in markup.inline_keyboard for button in row]
+        self.assertEqual([b.web_app.url for b in buttons if b.web_app], ["https://club.example/admin"])
+        self.assertEqual([b.callback_data for b in buttons if b.callback_data], ["adm:stats"])
+
     def test_owner_settings_exposes_access_links_directly(self) -> None:
         keyboard = admin_menu_keyboard(Role.OWNER, "https://example.com/admin", "es")
         callbacks = {
@@ -37,6 +44,28 @@ class AdminNavigationTests(unittest.TestCase):
         }
 
         self.assertNotIn("adm:links", callbacks)
+
+
+class ChatMenuTests(unittest.IsolatedAsyncioTestCase):
+    async def test_support_gets_staff_app_and_only_its_commands(self) -> None:
+        bot = AsyncMock()
+        settings = SimpleNamespace(owner_ids=[], mini_app_admin_url="https://club.example/admin")
+        await sync_chat_menu(bot, settings, 123, Role.SUPPORT)
+        menu = bot.set_chat_menu_button.await_args.kwargs["menu_button"]
+        self.assertEqual(menu.web_app.url, settings.mini_app_admin_url)
+        commands = {entry.command for entry in bot.set_my_commands.await_args.args[0]}
+        self.assertIn("inbox", commands)
+        self.assertNotIn("exportclients", commands)
+        self.assertNotIn("stats", commands)
+
+    async def test_revocation_restores_subscriber_defaults(self) -> None:
+        bot = AsyncMock()
+        settings = SimpleNamespace(owner_ids=[], mini_app_admin_url="https://club.example/admin")
+        await sync_chat_menu(bot, settings, 123, None)
+        args = bot.set_chat_menu_button.await_args.kwargs
+        self.assertEqual(args["chat_id"], 123)
+        self.assertEqual(args["menu_button"].type, "default")
+        self.assertEqual(bot.delete_my_commands.await_args.kwargs["scope"].chat_id, 123)
 
 
 class SupportReplyFilterTests(unittest.IsolatedAsyncioTestCase):

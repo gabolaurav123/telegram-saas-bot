@@ -1,137 +1,120 @@
 <!doctype html>
 <html lang="es">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#101514">
-  <title>Panel administrativo</title>
-  <link rel="stylesheet" href="/assets/app.css">
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="/assets/admin.js" defer></script>
-</head>
-<body class="admin-app">
-  <div class="admin-shell">
-    <aside class="admin-sidebar">
-      <div class="brand-lockup admin-brand">
-        <div class="brand-mark" aria-hidden="true">L</div>
-        <div>
-          <p class="eyebrow light">CONTROL</p>
-          <h1 id="brand-name">Premium</h1>
-        </div>
-      </div>
-      <nav class="admin-nav" aria-label="Panel">
-        <button class="nav-item active" data-view="overview" type="button">Resumen</button>
-        <button class="nav-item" data-view="pending" type="button">Aprobaciones <span id="pending-nav-count">0</span></button>
-        <button class="nav-item" data-view="plans" type="button">Planes y pagos</button>
-        <button class="nav-item" data-view="system" type="button">Configuracion</button>
-      </nav>
-      <div class="admin-identity">
-        <span id="admin-avatar" class="avatar">A</span>
-        <div>
-          <strong id="admin-name">Administrador</strong>
-          <small id="admin-role">ROLE</small>
-        </div>
-      </div>
-    </aside>
-
-    <main class="admin-main">
-      <section id="loading-view" class="state-view">
-        <div class="spinner" aria-hidden="true"></div>
-        <p>Cargando panel...</p>
-      </section>
-      <section id="error-view" class="state-view" hidden>
-        <div class="status-symbol">!</div>
-        <h2>Acceso no disponible</h2>
-        <p id="error-message">Abre el panel desde Telegram.</p>
-      </section>
-
-      <div id="admin-content" hidden>
-        <header class="admin-header">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#31182b" />
+    <title>Administración · Lina Calof Club</title>
+    <link rel="stylesheet" href="/assets/app.css" />
+    <link rel="stylesheet" href="/assets/admin.css" />
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="/assets/club.js" defer></script>
+    <script src="/assets/admin.js" defer></script>
+  </head>
+  <body class="ad-body">
+    <div class="ad-layout">
+      <aside class="ad-rail">
+        <div class="ad-brand">
+          <span class="ad-monogram" aria-hidden="true">Lc</span>
           <div>
-            <p class="eyebrow">PANEL ADMINISTRATIVO</p>
-            <h2 id="view-title">Resumen</h2>
+            <span id="brand-name" class="ad-wordmark">Lina Calof Club</span><small>Administración</small>
           </div>
-          <button id="refresh-button" class="icon-button" type="button" title="Actualizar" aria-label="Actualizar">&#8635;</button>
-        </header>
-
-        <section id="view-overview" class="admin-view active">
-          <div id="stats-grid" class="stats-grid"></div>
-          <div class="content-band">
-            <div class="section-heading">
-              <div>
-                <p class="eyebrow">ACCION REQUERIDA</p>
-                <h3>Pagos por revisar</h3>
-              </div>
-              <button class="text-button" data-view-link="pending" type="button">Ver todos</button>
-            </div>
-            <div id="pending-preview" class="stack-list"></div>
-          </div>
-        </section>
-
-        <section id="view-pending" class="admin-view">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">PAGOS MANUALES</p>
-              <h3>Solicitudes pendientes</h3>
-            </div>
-            <span id="pending-count" class="count-badge">0</span>
-          </div>
-          <div id="pending-list" class="stack-list"></div>
-        </section>
-
-        <section id="view-plans" class="admin-view">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">CATALOGO</p>
-              <h3>Planes y metodos activos</h3>
-            </div>
-          </div>
-          <p class="section-intro">Activa o desactiva cada metodo por plan. Los usuarios solo veran los metodos habilitados.</p>
-          <div id="admin-plans-list" class="plans-grid admin-plans"></div>
-        </section>
-
-        <section id="view-system" class="admin-view">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">AJUSTES GLOBALES</p>
-              <h3>Configuracion operativa</h3>
-            </div>
-          </div>
-          <p class="section-intro">Los cambios se guardan en PostgreSQL y sobreviven a los redeploys.</p>
-          <div id="settings-form" class="settings-list"></div>
-        </section>
-      </div>
-    </main>
-  </div>
-
-  <dialog id="reject-dialog" class="modal">
-    <form id="reject-form" method="dialog">
-      <input id="reject-payment-id" type="hidden">
-      <div class="modal-header">
-        <div>
-          <p class="eyebrow">RECHAZAR PAGO</p>
-          <h3>Indica el motivo</h3>
         </div>
-        <button class="icon-button" value="cancel" aria-label="Cerrar" type="submit">&#215;</button>
-      </div>
-      <label for="reject-reason">Motivo para el usuario</label>
-      <textarea id="reject-reason" rows="4" maxlength="500" required>Comprobante no aprobado.</textarea>
-      <div class="modal-actions">
-        <button class="button secondary" value="cancel" type="submit">Cancelar</button>
-        <button id="confirm-reject" class="button danger" value="default" type="button">Rechazar pago</button>
-      </div>
-    </form>
-  </dialog>
-  <dialog id="proof-dialog" class="modal proof-modal">
-    <div class="modal-header">
-      <div>
-        <p class="eyebrow">COMPROBANTE</p>
-        <h3 id="proof-title">Solicitud</h3>
-      </div>
-      <button id="close-proof" class="icon-button" aria-label="Cerrar" type="button">&#215;</button>
+        <nav class="ad-nav" id="navigation" aria-label="Administración" hidden></nav>
+        <div class="ad-profile" id="profile" hidden>
+          <span id="admin-avatar" class="ad-avatar" aria-hidden="true"></span>
+          <div><strong id="admin-name"></strong><small id="admin-role"></small></div>
+        </div>
+      </aside>
+      <main class="ad-main" id="main">
+        <section id="loading" class="ad-state" role="status">
+          <span class="ad-loader" aria-hidden="true"></span>
+          <h1>Abriendo el panel…</h1>
+        </section>
+        <section id="access" class="ad-state" hidden>
+          <span class="ad-monogram" aria-hidden="true">Lc</span>
+          <h1>Acceso al panel</h1>
+          <p id="access-message"></p>
+          <div class="ad-actions">
+            <a class="ad-button ad-primary" href="/open-bot">Abrir el bot</a
+            ><button type="button" class="ad-button ad-outline" id="retry">Reintentar</button>
+          </div>
+        </section>
+        <div id="workspace" hidden>
+          <header class="ad-heading">
+            <div>
+              <p id="today" class="ad-date"></p>
+              <h1 id="view-title" tabindex="-1">Panel de administración</h1>
+            </div>
+            <button
+              type="button"
+              id="refresh"
+              class="ad-icon-button"
+              aria-label="Actualizar vista"
+              title="Actualizar vista"
+            ></button>
+          </header>
+          <section id="overview" class="ad-view" aria-labelledby="view-title">
+            <div id="focus-card"></div>
+            <div id="stats"></div>
+            <div id="overview-content" class="ad-overview-grid"></div>
+          </section>
+          <section id="pending" class="ad-view" aria-labelledby="view-title" hidden>
+            <form id="payment-search" class="ad-search">
+              <label for="payment-query">Buscar solicitud</label>
+              <div>
+                <input
+                  id="payment-query"
+                  type="search"
+                  placeholder="Nombre, usuario o número"
+                  autocomplete="off"
+                  maxlength="90"
+                /><button type="submit" class="ad-button ad-primary">Buscar</button>
+              </div>
+            </form>
+            <p id="payment-count" class="ad-caption" aria-live="polite"></p>
+            <div id="payment-list" class="ad-paper"></div>
+            <div id="payment-pages"></div>
+          </section>
+          <section id="inbox" class="ad-view" aria-labelledby="view-title" hidden>
+            <p id="inbox-count" class="ad-caption" aria-live="polite"></p>
+            <div id="thread-list" class="ad-paper"></div>
+            <div id="inbox-pages"></div>
+          </section>
+          <section id="plans" class="ad-view" aria-labelledby="view-title" hidden>
+            <div class="ad-filterline">
+              <span id="catalog-count" class="ad-caption"></span
+              ><label class="ad-inline-label"
+                >Mostrar
+                <select id="plan-filter">
+                  <option value="all">Todos los planes</option>
+                  <option value="active">Activos</option>
+                  <option value="inactive">Inactivos</option>
+                </select></label
+              >
+            </div>
+            <div id="catalog" class="ad-catalog"></div>
+          </section>
+          <section id="system" class="ad-view" aria-labelledby="view-title" hidden>
+            <div id="settings" class="ad-catalog"></div>
+          </section>
+          <footer class="ad-footer">
+            <a id="client-link" href="/miniapp">Ver vista de suscriptor <span aria-hidden="true">↗</span></a>
+          </footer>
+        </div>
+      </main>
     </div>
-    <div id="proof-content" class="proof-content"></div>
-  </dialog>
-  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-</body>
+    <dialog id="detail" class="ad-dialog" aria-labelledby="detail-title">
+      <header>
+        <div>
+          <p id="detail-type" class="ad-kicker"></p>
+          <h2 id="detail-title"></h2>
+        </div>
+        <button type="button" id="close-detail" class="ad-icon-button" aria-label="Cerrar ventana"></button>
+      </header>
+      <div id="detail-content"></div>
+      <p id="detail-error" class="ad-error" role="alert" hidden></p>
+    </dialog>
+    <div id="ad-toast" class="ad-toast" role="status" aria-live="polite" hidden></div>
+  </body>
 </html>

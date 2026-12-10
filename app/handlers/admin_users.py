@@ -30,6 +30,7 @@ from app.services.admins import add_admin, list_admins, remove_admin, require_ro
 from app.services.crm import add_user_note, add_user_tag, set_crm_status
 from app.services.logs import log_event
 from app.services.messaging import MessagingService
+from app.services.telegram_ui import refresh_staff_menu
 from app.services.users import get_or_create_user, get_user_by_telegram_id
 from app.states.admin import AdminUserStates
 from app.utils.text import h, money
@@ -121,6 +122,9 @@ async def cb_admin_change_role(callback: CallbackQuery, session: AsyncSession, s
     if admin.telegram_id in settings.owner_ids:
         await callback.answer("El OWNER configurado por entorno conserva su rol.", show_alert=True)
         return
+    if not admin.is_active:
+        await callback.answer("Este administrador ya fue retirado.", show_alert=True)
+        return
     role = Role(role_raw)
     actor = await get_or_create_user(session, callback.from_user)
     admin.role = role
@@ -132,6 +136,8 @@ async def cb_admin_change_role(callback: CallbackQuery, session: AsyncSession, s
         target_user_id=admin.user_id,
         details={"admin_id": admin.id, "role": role.value},
     )
+    await session.commit()
+    await refresh_staff_menu(callback.bot, session, settings, admin.telegram_id)
     await callback.message.edit_reply_markup(reply_markup=admin_detail_keyboard(admin.id, role))
     await callback.answer("Rol actualizado.")
 
@@ -157,6 +163,8 @@ async def receive_add_admin(message: Message, state: FSMContext, session: AsyncS
     except (ValueError, PermissionError) as exc:
         await message.answer(str(exc))
         return
+    await session.commit()
+    await refresh_staff_menu(message.bot, session, settings, telegram_id)
     await state.clear()
     await message.answer("Administrador agregado o actualizado.")
 
@@ -174,15 +182,18 @@ async def receive_remove_admin(message: Message, state: FSMContext, session: Asy
     await require_role(session, message.from_user.id, settings, Role.OWNER)
     actor = await get_or_create_user(session, message.from_user)
     try:
+        telegram_id = parse_telegram_id(message.text or "")
         await remove_admin(
             session,
-            telegram_id=parse_telegram_id(message.text or ""),
+            telegram_id=telegram_id,
             actor=actor,
             settings=settings,
         )
     except (ValueError, PermissionError) as exc:
         await message.answer(str(exc))
         return
+    await session.commit()
+    await refresh_staff_menu(message.bot, session, settings, telegram_id)
     await state.clear()
     await message.answer("Administrador eliminado.")
 

@@ -29,6 +29,7 @@ class MessagingService:
         actor: User | None = None,
         source: str = "ADMIN_DIRECT",
         metadata: dict | None = None,
+        plain_text: bool = False,
     ) -> OutboundMessage:
         chat_id = target.chat_id or target.telegram_id
         record = OutboundMessage(
@@ -43,7 +44,8 @@ class MessagingService:
         self.session.add(record)
         await self.session.flush()
         try:
-            sent = await bot.send_message(chat_id=chat_id, text=text, disable_web_page_preview=True)
+            options = {"parse_mode": None} if plain_text else {}
+            sent = await bot.send_message(chat_id=chat_id, text=text, disable_web_page_preview=True, **options)
         except TelegramForbiddenError as exc:
             record.status = DeliveryStatus.BLOCKED
             record.failed_at = utc_now()

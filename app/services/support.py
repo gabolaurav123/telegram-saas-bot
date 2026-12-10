@@ -20,15 +20,10 @@ from app.utils.text import h
 from app.utils.time import utc_now
 
 
-async def forward_user_message_to_admins(
-    *,
-    bot: Bot,
-    session: AsyncSession,
-    settings: Settings,
-    user: User,
-    message: Message,
-) -> int:
-    thread = await session.scalar(select(SupportThread).where(SupportThread.user_id == user.id))
+async def _open_incoming_thread(session: AsyncSession, user: User) -> SupportThread:
+    # Serialize the first message from both entry points before either tries to create a thread.
+    await session.scalar(select(User.id).where(User.id == user.id).with_for_update(key_share=True))
+    thread = await session.scalar(select(SupportThread).where(SupportThread.user_id == user.id).with_for_update())
     if thread is None:
         thread = SupportThread(
             user_id=user.id,
@@ -40,8 +35,21 @@ async def forward_user_message_to_admins(
         await session.flush()
     else:
         thread.status = "OPEN"
+        thread.resolved_at = None
         thread.last_message_at = utc_now()
         thread.unread_admin_count += 1
+    return thread
+
+
+async def forward_user_message_to_admins(
+    *,
+    bot: Bot,
+    session: AsyncSession,
+    settings: Settings,
+    user: User,
+    message: Message,
+) -> int:
+    thread = await _open_incoming_thread(session, user)
 
     session.add(
         InboxMessage(
@@ -66,14 +74,15 @@ async def forward_user_message_to_admins(
     )
     sent_count = 0
     ban_keyboard = support_ban_keyboard(user.id)
-    for chat_id in await admin_chat_ids(session, settings):
+    ban_admins = set(await admin_chat_ids(session, settings, permission="manage_catalog"))
+    for chat_id in await admin_chat_ids(session, settings, permission="support"):
         try:
             header_message = await bot.send_message(chat_id, header)
             copied = await bot.copy_message(
                 chat_id=chat_id,
                 from_chat_id=message.chat.id,
                 message_id=message.message_id,
-                reply_markup=ban_keyboard,
+                reply_markup=ban_keyboard if chat_id in ban_admins else None,
             )
         except TelegramAPIError:
             continue
@@ -109,20 +118,7 @@ async def forward_webapp_text_to_admins(
 ) -> int:
     """Create a ticket-lite message from the Mini App and keep reply bridging intact."""
 
-    thread = await session.scalar(select(SupportThread).where(SupportThread.user_id == user.id))
-    if thread is None:
-        thread = SupportThread(
-            user_id=user.id,
-            status="OPEN",
-            unread_admin_count=1,
-            last_message_at=utc_now(),
-        )
-        session.add(thread)
-        await session.flush()
-    else:
-        thread.status = "OPEN"
-        thread.last_message_at = utc_now()
-        thread.unread_admin_count += 1
+    thread = await _open_incoming_thread(session, user)
 
     inbox = InboxMessage(
         support_thread_id=thread.id,
@@ -148,9 +144,10 @@ async def forward_webapp_text_to_admins(
     )
     sent_count = 0
     ban_keyboard = support_ban_keyboard(user.id)
-    for chat_id in await admin_chat_ids(session, settings):
+    ban_admins = set(await admin_chat_ids(session, settings, permission="manage_catalog"))
+    for chat_id in await admin_chat_ids(session, settings, permission="support"):
         try:
-            sent = await bot.send_message(chat_id, header, reply_markup=ban_keyboard)
+            sent = await bot.send_message(chat_id, header, reply_markup=ban_keyboard if chat_id in ban_admins else None)
         except TelegramAPIError:
             continue
         session.add(
