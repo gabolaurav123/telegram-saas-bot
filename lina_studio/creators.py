@@ -252,6 +252,21 @@ async def update(request, db, studio, actor):
     return {"ok": True}
 
 
+@endpoint("POST", r"admin/web/applications/{aid:[0-9]+}/remove", "admin")
+async def remove(request, db, studio, actor):
+    await require_web(request, db)
+    data = await payload(request)
+    aid = application_id(request, "aid")
+    revision = await scalar(db, "SELECT revision FROM lina_web.creator_applications WHERE id=:aid FOR UPDATE", aid=aid)
+    require(revision is not None, "Solicitud no disponible.", 404)
+    requested = data.get("revision")
+    require(type(requested) is int and requested == revision, "La ficha cambió. Actualízala antes de eliminarla.", 409)
+    has_commissions = await scalar(db, "SELECT EXISTS(SELECT 1 FROM lina_web.creator_commissions WHERE application=:aid)", aid=aid)
+    require(not has_commissions, "Esta solicitud tiene comisiones registradas. Puedes cerrarla para conservar su historial.", 409)
+    await run(db, "DELETE FROM lina_web.creator_applications WHERE id=:aid", aid=aid)
+    return {"ok": True}
+
+
 @endpoint("POST", r"admin/web/applications/{aid:[0-9]+}/commissions", "admin")
 async def add_commission(request, db, studio, actor):
     await require_web(request, db)
@@ -267,7 +282,7 @@ async def add_commission(request, db, studio, actor):
     key = request_id(data)
     note = form_text(data, "note", 500)
     aid = application_id(request,"aid")
-    require(await scalar(db, "SELECT id FROM lina_web.creator_applications WHERE id=:aid", aid=aid),
+    require(await scalar(db, "SELECT id FROM lina_web.creator_applications WHERE id=:aid FOR KEY SHARE", aid=aid),
             "Solicitud no disponible.", 404)
     existing = await scalar(db, """INSERT INTO lina_web.creator_commissions(application,request_id,amount_usd,earned_on,note,created_by)
         VALUES(:aid,:key,:amount,:earned,:note,:actor) ON CONFLICT(application,request_id) DO NOTHING RETURNING id""",
