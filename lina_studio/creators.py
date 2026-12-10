@@ -4,7 +4,7 @@ import logging
 import os
 import re
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import UUID
 
 from .accounts import EMAIL, password_hash, verify_staff_password
@@ -12,10 +12,25 @@ from .core import CENT, COOKIE, digest, endpoint, payload, require, row, rows, r
 
 STAGES = ("new", "contacted", "setup", "active", "closed")
 INTERESTS = ("subscriptions", "messages", "content", "full")
-APPLICATION = "id,alias,telegram,email,interest,note,stage,internal_note,bot,rate,revision,created_at,updated_at"
-COMMISSION = """id,amount_usd,earned_on AS date,note,state,
+APPLICATION = "id,alias,telegram,email,interest,note,stage,internal_note,bot,rate,next_action,follow_on,revision,created_at,updated_at"
+STAGE_NAMES = dict(zip(STAGES, ("Nueva", "Contactada", "En preparación", "Activa", "Cerrada")))
+COMMISSION = """id,amount_usd,sale_usd,applied_rate,earned_on AS date,note,state,
                 CASE WHEN state='paid' THEN reviewed_at END AS paid_at"""
 PAGE_SIZE = 25
+
+
+def iso_day(value):
+    try:
+        parsed = date.fromisoformat(value)
+    except (TypeError, ValueError):
+        require(False, "Elige una fecha válida.")
+    require(parsed.isoformat() == value, "Elige una fecha válida.")
+    return parsed
+
+
+async def add_activity(db, aid, actor, body):
+    await run(db, """INSERT INTO lina_web.creator_activity(application,actor,body)
+        VALUES(:aid,:actor,:body)""", aid=aid, actor=actor["id"], body=body)
 
 
 async def initialize_program(db):
@@ -187,16 +202,31 @@ async def desk(request, db, studio, actor):
     query = request.query.get("q", "").strip()
     require(len(query) <= 200 and "\x00" not in query, "Acorta la búsqueda.")
     offset = query_number(request, "offset", 0)
+    day = iso_day(request.query.get("day", date.today().isoformat()))
+    queue = request.query.get("queue", "all")
+    filters = {"all":"true", "overdue":"stage<>'closed' AND follow_on<:day",
+               "today":"stage<>'closed' AND follow_on=:day", "new":"stage='new' AND follow_on IS NULL",
+               "later":"stage<>'closed' AND follow_on>:day"}
+    require(queue in filters, "Filtro de seguimiento desconocido.")
+    matching = "(:stage='all' OR stage=:stage) AND strpos(lower(concat_ws(' ',alias,email,telegram,bot)),lower(:query))>0"
     applications = await rows(db, f"""SELECT {APPLICATION} FROM lina_web.creator_applications
-        WHERE (:stage='all' OR stage=:stage) AND strpos(lower(concat_ws(' ',alias,email,telegram,bot)),lower(:query))>0
-        ORDER BY id DESC LIMIT :limit OFFSET :offset""", stage=stage, query=query, limit=PAGE_SIZE+1, offset=offset)
+        WHERE {matching}
+        AND ({filters[queue]}) ORDER BY CASE WHEN stage='closed' THEN 5 WHEN follow_on<:day THEN 0
+            WHEN follow_on=:day THEN 1 WHEN stage='new' AND follow_on IS NULL THEN 2
+            WHEN follow_on>:day THEN 3 ELSE 4 END,follow_on,
+            CASE WHEN stage='new' THEN id END ASC,id DESC LIMIT :limit OFFSET :offset""",
+        stage=stage, day=day, query=query, limit=PAGE_SIZE+1, offset=offset)
     counts = dict.fromkeys(STAGES, 0)
     for item in await rows(db, "SELECT stage,count(*) AS total FROM lina_web.creator_applications GROUP BY stage"):
         counts[item["stage"]] = item["total"]
     totals = await row(db, """SELECT COALESCE(sum(amount_usd) FILTER (WHERE state='pending'),0) AS pending_usd,
         COALESCE(sum(amount_usd) FILTER (WHERE state='paid'),0) AS paid_usd FROM lina_web.creator_commissions""")
     settings = await program(request, db, studio, actor)
-    return {"settings": settings, "counts": counts, "totals": totals, "applications": applications[:PAGE_SIZE],
+    queue_counts = await row(db, "SELECT "+", ".join(
+        f"count(*) FILTER (WHERE {condition}) AS {name}" for name,condition in filters.items() if name!="all"
+    )+" FROM lina_web.creator_applications WHERE "+matching, day=day, stage=stage, query=query)
+    return {"settings": settings, "counts": counts, "totals": totals, "queue_counts":queue_counts, "day":day,
+            "applications": applications[:PAGE_SIZE],
             "next_offset": offset+PAGE_SIZE if len(applications)>PAGE_SIZE else None}
 
 
@@ -230,6 +260,18 @@ def application_id(request, name):
     return int(value)
 
 
+@endpoint("GET", r"admin/web/applications/{aid:[0-9]+}/activity", "admin")
+async def activity(request, db, studio, actor):
+    await require_web(request, db)
+    aid = application_id(request, "aid")
+    require(await scalar(db, "SELECT id FROM lina_web.creator_applications WHERE id=:aid", aid=aid),
+            "Solicitud no disponible.", 404)
+    events = await rows(db, """SELECT h.id,h.created_at,h.body,a.alias AS author FROM lina_web.creator_activity h
+        LEFT JOIN lina_web.accounts a ON a.id=h.actor WHERE h.application=:aid AND h.id<:before
+        ORDER BY h.id DESC LIMIT :limit""", aid=aid, before=query_number(request,"before",2**63-1), limit=PAGE_SIZE+1)
+    return {"events":events[:PAGE_SIZE], "next_before":events[PAGE_SIZE-1]["id"] if len(events)>PAGE_SIZE else None}
+
+
 @endpoint("POST", r"admin/web/applications/{aid:[0-9]+}", "admin")
 async def update(request, db, studio, actor):
     await require_web(request, db)
@@ -244,11 +286,33 @@ async def update(request, db, studio, actor):
         rate = decimal_field(rate, 0, 100)
     else:
         rate = None
-    changed = await scalar(db, """UPDATE lina_web.creator_applications SET stage=:stage,internal_note=:note,
-        bot=:bot,rate=:rate,updated_at=now(),revision=revision+1 WHERE id=:aid AND revision=:revision RETURNING id""",
-        aid=application_id(request,"aid"), revision=revision, stage=stage, bot=bot, rate=rate,
-        note=form_text(data,"internal_note",4000))
-    require(changed, "La ficha cambió. Actualízala antes de guardar de nuevo.", 409)
+    aid = application_id(request, "aid")
+    current = await row(db, f"SELECT {APPLICATION} FROM lina_web.creator_applications WHERE id=:aid FOR UPDATE", aid=aid)
+    require(current and current["revision"]==revision, "La ficha cambió. Actualízala antes de guardar de nuevo.", 409)
+    note = form_text(data, "internal_note", 4000)
+    task = form_text(data, "next_action", 220) if "next_action" in data else current["next_action"]
+    follow = current["follow_on"]
+    if "follow_on" in data:
+        follow = iso_day(data["follow_on"]) if data["follow_on"] not in (None, "") else None
+    if stage=="closed":
+        task, follow = "", None
+    changes = []
+    if current["stage"] != stage:
+        changes.append(f"Etapa: {STAGE_NAMES[current['stage']]} → {STAGE_NAMES[stage]}.")
+    if (current["next_action"],current["follow_on"]) != (task,follow):
+        changes.append("Seguimiento: "+(task or ("Contactar" if follow else "sin acción pendiente"))+
+                       (" · "+follow.isoformat() if follow else "")+".")
+    if current["bot"] != bot:
+        changes.append("Bot asignado: "+(bot or "ninguno")+".")
+    if current["rate"] != rate:
+        changes.append("Comisión acordada: "+(f"{rate}%" if rate is not None else "sin definir")+".")
+    if current["internal_note"] != note:
+        changes.append("Notas internas actualizadas.")
+    if changes:
+        await run(db, """UPDATE lina_web.creator_applications SET stage=:stage,internal_note=:note,
+            bot=:bot,rate=:rate,next_action=:task,follow_on=:follow,updated_at=now(),revision=revision+1 WHERE id=:aid""",
+            aid=aid, stage=stage, bot=bot, rate=rate, note=note, task=task, follow=follow)
+        await add_activity(db, aid, actor, "\n".join(changes))
     return {"ok": True}
 
 
@@ -271,26 +335,34 @@ async def remove(request, db, studio, actor):
 async def add_commission(request, db, studio, actor):
     await require_web(request, db)
     data = await payload(request)
-    amount = decimal_field(data.get("amount_usd"), CENT, Decimal("9999999.99"))
-    date_text = string(data, "date", 10, 10)
-    try:
-        earned = date.fromisoformat(date_text)
-        valid = earned.isoformat() == date_text
-    except ValueError:
-        valid = False
-    require(valid, "Elige una fecha válida.")
+    earned = iso_day(string(data, "date", 10, 10))
     key = request_id(data)
     note = form_text(data, "note", 500)
     aid = application_id(request,"aid")
-    require(await scalar(db, "SELECT id FROM lina_web.creator_applications WHERE id=:aid FOR KEY SHARE", aid=aid),
-            "Solicitud no disponible.", 404)
-    existing = await scalar(db, """INSERT INTO lina_web.creator_commissions(application,request_id,amount_usd,earned_on,note,created_by)
-        VALUES(:aid,:key,:amount,:earned,:note,:actor) ON CONFLICT(application,request_id) DO NOTHING RETURNING id""",
-        aid=aid,key=key,amount=amount,earned=earned,note=note,actor=actor["id"])
-    if not existing:
-        same = await scalar(db, """SELECT id FROM lina_web.creator_commissions WHERE application=:aid AND request_id=:key
-            AND amount_usd=:amount AND earned_on=:earned AND note=:note""",aid=aid,key=key,amount=amount,earned=earned,note=note)
-        require(same, "Ya existe una comisión con esa referencia e importes distintos.", 409)
+    agreement = await row(db, "SELECT rate FROM lina_web.creator_applications WHERE id=:aid FOR UPDATE", aid=aid)
+    require(agreement, "Solicitud no disponible.", 404)
+    limit = Decimal("9999999.99")
+    sale, rate = None, None
+    if "sale_usd" in data:
+        require("amount_usd" not in data, "Elige un solo método de cálculo.")
+        sale = decimal_field(data["sale_usd"], CENT, limit)
+        rate = decimal_field(data.get("expected_rate"), CENT, Decimal(100))
+        amount = (sale*rate/100).quantize(CENT, rounding=ROUND_HALF_UP)
+        require(amount >= CENT, "El porcentaje de esta venta da una comisión menor de un centavo.")
+    else:
+        amount = decimal_field(data.get("amount_usd"), CENT, limit)
+    existing = await row(db, """SELECT amount_usd,sale_usd,applied_rate,earned_on,note FROM lina_web.creator_commissions
+        WHERE application=:aid AND request_id=:key""", aid=aid, key=key)
+    if existing:
+        require(existing==dict(amount_usd=amount, sale_usd=sale, applied_rate=rate, earned_on=earned, note=note),
+                "Ya existe una comisión con esa referencia y datos distintos.", 409)
+        return {"ok":True}
+    require(rate is None or rate==agreement["rate"], "Cambió el porcentaje acordado. Actualiza la ficha antes de registrar la venta.", 409)
+    await run(db, """INSERT INTO lina_web.creator_commissions(application,request_id,amount_usd,sale_usd,applied_rate,earned_on,note,created_by)
+        VALUES(:aid,:key,:amount,:sale,:rate,:earned,:note,:actor)""", aid=aid, key=key, amount=amount,
+        sale=sale, rate=rate, earned=earned, note=note, actor=actor["id"])
+    await add_activity(db, aid, actor, f"Comisión registrada: {amount} USD."+
+                       (f" Venta de {sale} USD al {rate}%." if sale is not None else " Importe manual."))
     return {"ok": True}
 
 
@@ -301,10 +373,12 @@ async def settle(request, db, studio, actor):
     state = data.get("state")
     require(state in ("paid", "void"), "Estado de comisión no válido.")
     cid = application_id(request,"cid")
-    item = await row(db, "SELECT id,state FROM lina_web.creator_commissions WHERE id=:cid FOR UPDATE", cid=cid)
+    item = await row(db, "SELECT id,state,amount_usd,application FROM lina_web.creator_commissions WHERE id=:cid FOR UPDATE", cid=cid)
     require(item, "Comisión no disponible.", 404)
     require(item["state"] in ("pending", state), "Esta comisión ya se cerró.", 409)
     if item["state"] == "pending":
         await run(db, """UPDATE lina_web.creator_commissions SET state=:state,reviewed_by=:actor,reviewed_at=now()
             WHERE id=:cid""", state=state, actor=actor["id"], cid=cid)
+        label = "pagada" if state=="paid" else "anulada"
+        await add_activity(db, item["application"], actor, f"Comisión {label}: {item['amount_usd']} USD.")
     return {"ok": True}
