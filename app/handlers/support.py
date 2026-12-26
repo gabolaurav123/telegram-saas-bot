@@ -8,16 +8,77 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import Settings
 from app.filters.support_reply import SupportReplyTargetFilter
+from app.keyboards.admin import support_access_keyboard, support_ban_keyboard
 from app.models.enums import DeliveryStatus, LogAction, Role, UserStatus
 from app.models.user import User
 from app.services.admins import get_role, permissions_for, require_role
 from app.services.logs import log_event
 from app.services.quick_replies import get_quick_reply_by_command
 from app.services.support import bridge_admin_reply, forward_user_message_to_admins
+from app.services.support_access import send_support_access, support_access_for_message
 from app.services.users import ban_user, get_or_create_user
+from app.utils.text import money
 
 reply_router = Router(name="support_replies")
 router = Router(name="support")
+
+
+@router.callback_query(F.data.startswith("support:access:"))
+async def cb_support_access(
+    callback: CallbackQuery, session: AsyncSession, settings: Settings,
+) -> None:
+    try:
+        await require_role(session, callback.from_user.id, settings, Role.ADMIN)
+    except PermissionError:
+        await callback.answer("No tienes permiso para entregar accesos.", show_alert=True)
+        return
+    user_raw, _, action = callback.data.removeprefix("support:access:").partition(":")
+    if not isinstance(callback.message, Message) or not user_raw.isdecimal():
+        await callback.answer("Mensaje no disponible.", show_alert=True)
+        return
+    user_id = int(user_raw)
+    try:
+        access = await support_access_for_message(
+            session, admin_chat_id=callback.message.chat.id, message_id=callback.message.message_id,
+            user_id=user_id,
+        )
+        if access.sent:
+            markup = support_ban_keyboard(user_id, sent=True)
+            answer = "Ya se envió el acceso para este mensaje."
+        elif action == "cancel":
+            markup = support_ban_keyboard(user_id)
+            answer = "Envío cancelado."
+        elif not action:
+            regular = access.regular
+            if access.pending:
+                answer = "Hay un comprobante pendiente. Revísalo en Pagos antes de sumar días."
+            elif regular is None:
+                answer = "No se encontró un único plan 1 MES VIP activo. Revisa los planes."
+            else:
+                answer = f"Verifica el pago de {money(regular.price, regular.currency)} antes de sumar días."
+            if not access.current and (access.pending or not regular):
+                await callback.answer(answer, show_alert=True)
+                return
+            markup = support_access_keyboard(user_id, regular, access.current_id, pending=access.pending)
+        else:
+            actor = await get_or_create_user(session, callback.from_user)
+            await send_support_access(
+                session, bot=callback.bot, settings=settings, access=access, actor=actor, action=action,
+            )
+            await session.commit()
+            markup = support_ban_keyboard(user_id, sent=True)
+            answer = "Acceso enviado al chat privado del usuario."
+    except (ValueError, TelegramAPIError) as exc:
+        await session.rollback()
+        error = str(exc) if isinstance(exc, ValueError) else "No pude enviar el acceso. Comprueba si el usuario bloqueó el bot."
+        await callback.answer(error, show_alert=True)
+        return
+    await callback.answer(answer)
+    try:
+        await callback.message.edit_reply_markup(reply_markup=markup)
+    except TelegramAPIError:
+        # Concurrent staff taps can leave the message with the same markup.
+        pass
 
 
 @router.callback_query(F.data.startswith("support:ban:"))

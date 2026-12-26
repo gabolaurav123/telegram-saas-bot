@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.keyboards.user import payment_methods_keyboard, plan_detail_keyboard, plans_keyboard
 from app.models.enums import CRMStatus
 from app.services.crm import record_funnel_event, set_crm_status
-from app.services.plans import get_plan, list_plans
+from app.services.plans import get_plan
+from app.services.renewals import check_offer, plans_for_user
 from app.services.users import get_or_create_user
 from app.utils.i18n import t
 from app.utils.text import h, money
@@ -19,14 +20,14 @@ router = Router(name="plans")
 @router.message(Command("plans"))
 async def cmd_plans(message: Message, session: AsyncSession) -> None:
     user = await get_or_create_user(session, message.from_user)
-    plans = await list_plans(session, only_active=True)
+    plans = await plans_for_user(session, user.id)
     await message.answer(_plans_text(plans, user.preferred_language), reply_markup=plans_keyboard(plans, user.preferred_language))
 
 
-@router.callback_query(F.data == "main:plans")
+@router.callback_query(F.data.in_({"main:plans", "main:renew"}))
 async def cb_plans(callback: CallbackQuery, session: AsyncSession) -> None:
     user = await get_or_create_user(session, callback.from_user)
-    plans = await list_plans(session, only_active=True)
+    plans = await plans_for_user(session, user.id, renewing=callback.data == "main:renew")
     await callback.message.edit_text(
         _plans_text(plans, user.preferred_language),
         reply_markup=plans_keyboard(plans, user.preferred_language),
@@ -41,6 +42,11 @@ async def cb_plan_view(callback: CallbackQuery, session: AsyncSession) -> None:
     plan = await get_plan(session, plan_id)
     if plan is None or not plan.is_active:
         await callback.answer("Plan no disponible.", show_alert=True)
+        return
+    try:
+        await check_offer(session, user.id, plan)
+    except ValueError as exc:
+        await callback.answer(str(exc), show_alert=True)
         return
     await set_crm_status(session, user=user, status=CRMStatus.PLAN_VIEWED, reason="plan_viewed")
     await record_funnel_event(session, user=user, event_name="PLAN_VIEWED", plan_id=plan.id)
@@ -66,6 +72,11 @@ async def cb_plan_buy(callback: CallbackQuery, session: AsyncSession) -> None:
     plan = await get_plan(session, plan_id)
     if plan is None or not plan.is_active:
         await callback.answer(t(user.preferred_language, "plan.unavailable"), show_alert=True)
+        return
+    try:
+        await check_offer(session, user.id, plan)
+    except ValueError as exc:
+        await callback.answer(str(exc), show_alert=True)
         return
     await set_crm_status(session, user=user, status=CRMStatus.PLAN_SELECTED, reason="plan_selected")
     await record_funnel_event(session, user=user, event_name="PLAN_SELECTED", plan_id=plan.id)

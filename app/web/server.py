@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import mimetypes
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -17,7 +17,7 @@ from sqlalchemy.orm import selectinload
 
 from app.config.settings import Settings
 from app.keyboards.user import payment_methods_keyboard, renewal_payment_methods_keyboard
-from app.models.enums import DeliveryStatus, LogAction, MembershipStatus, PaymentProvider, PaymentRequestStatus, Role, UserStatus
+from app.models.enums import DeliveryStatus, LogAction, MembershipStatus, PaymentRequestStatus, Role, UserStatus
 from app.models.generated_invite_link import GeneratedInviteLink
 from app.models.membership import Membership
 from app.models.messaging import InboxMessage
@@ -26,7 +26,6 @@ from app.models.plan import Plan
 from app.models.support import SupportThread
 from app.models.user import User
 from app.services.admins import get_role, permissions_for
-from app.services.currency import plan_price_to_stars
 from app.services.locks import payment_lock
 from app.services.logs import log_event
 from app.services.memberships import get_active_memberships
@@ -39,6 +38,10 @@ from app.services.payments import (
     get_payment_request_for_update,
 )
 from app.services.plans import get_plan, list_plans, set_plan_payment_method_enabled, update_plan_description
+from app.services.renewals import (
+    available_methods as _available_methods, check_offer, is_black_friday, monthly_vip,
+    plans_for_user, renewal_plan, renewal_text, stars_quote as _stars_quote,
+)
 from app.services.runtime_settings import update_runtime_setting
 from app.services.stats import get_overview
 from app.services.support import forward_webapp_text_to_admins
@@ -223,7 +226,8 @@ async def client_dashboard(request: web.Request) -> web.Response:
     async with request.app[SESSION_FACTORY_KEY]() as session:
         user = await _authenticated_user(request, session)
         settings = request.app[SETTINGS_KEY]
-        plans = await list_plans(session, only_active=True)
+        plans = await plans_for_user(session, user.id)
+        regular = monthly_vip(plans)
         memberships = await get_active_memberships(session, user.id)
         links = await _current_links(session, memberships, user.id)
         recent_payments = await session.scalars(
@@ -245,7 +249,9 @@ async def client_dashboard(request: web.Request) -> web.Response:
                     for code in settings.supported_languages
                 ],
                 "plans": [_plan_payload(plan, settings) for plan in plans],
-                "memberships": [_membership_payload(item, settings, links.get(item.id, [])) for item in memberships],
+                "memberships": [
+                    _membership_payload(item, settings, links.get(item.id, []), regular) for item in memberships
+                ],
                 "payments": [_payment_summary(item, settings) for item in recent_payments],
             }
         )
@@ -294,6 +300,7 @@ async def client_buy_plan(request: web.Request) -> web.Response:
         plan = await get_plan(session, int(request.match_info["plan_id"]))
         if plan is None or not plan.is_active:
             raise ValueError("Plan no disponible.")
+        await check_offer(session, user.id, plan)
         methods = _available_methods(plan, request.app[SETTINGS_KEY])
         if not methods:
             raise ValueError("El plan no tiene metodos de pago activos.")
@@ -321,20 +328,18 @@ async def client_renew_membership(request: web.Request) -> web.Response:
         )
         if membership is None:
             raise ValueError("Membresia no encontrada.")
-        if (membership.status != MembershipStatus.ACTIVE or membership.expires_at <= utc_now()
-                or not membership.plan.is_active):
+        target = await renewal_plan(session, membership.plan)
+        if membership.status != MembershipStatus.ACTIVE or membership.expires_at <= utc_now() or target is None:
             raise ValueError("Esta membresía ya no se puede renovar aquí. Consulta los planes disponibles.")
-        methods = _available_methods(membership.plan, request.app[SETTINGS_KEY])
+        methods = _available_methods(target, request.app[SETTINGS_KEY])
         if not methods:
             raise ValueError("El plan no tiene metodos de pago activos.")
         await request.app[BOT_KEY].send_message(
             user.telegram_id,
-            t(user.preferred_language, "renew.title", plan=h(membership.plan.name))
-            + "\n\n"
-            + t(user.preferred_language, "renew.select_payment"),
+            renewal_text(membership.plan, target, user.preferred_language),
             reply_markup=renewal_payment_methods_keyboard(
                 membership_id=membership.id,
-                plan_id=membership.plan.id,
+                plan_id=target.id,
                 methods=methods,
                 language=user.preferred_language,
             ),
@@ -761,23 +766,6 @@ def _user_payload(user: User) -> dict[str, Any]:
     }
 
 
-def _stars_quote(plan: Plan, settings: Settings):
-    if settings.telegram_stars_enabled and any(
-        item.is_active and item.provider == PaymentProvider.TELEGRAM_STARS for item in plan.payment_methods
-    ):
-        try:
-            return plan_price_to_stars(plan, settings)
-        except (ValueError, InvalidOperation):
-            pass
-    return None
-
-
-def _available_methods(plan: Plan, settings: Settings) -> list:
-    stars = _stars_quote(plan, settings)
-    return [method for method in plan.payment_methods if
-            method.is_active and (method.provider != PaymentProvider.TELEGRAM_STARS or stars is not None)]
-
-
 def _plan_payload(
     plan: Plan,
     settings: Settings,
@@ -837,12 +825,18 @@ async def _current_links(session: AsyncSession, memberships: list[Membership], u
     return grouped
 
 
-def _membership_payload(membership: Membership, settings: Settings, links: list) -> dict[str, Any]:
+def _membership_payload(
+    membership: Membership, settings: Settings, links: list, regular: Plan | None = None,
+) -> dict[str, Any]:
+    promo = is_black_friday(membership.plan)
+    target = regular if promo else membership.plan
     return {
         "id": membership.id,
         "plan": membership.plan.name,
         "planId": membership.plan_id,
-        "canRenew": bool(membership.plan.is_active and _available_methods(membership.plan, settings)),
+        "canRenew": bool(target and target.is_active and _available_methods(target, settings)),
+        "oneTime": promo,
+        "renewalPlan": _plan_payload(target, settings) if promo and target else None,
         "links": links,
         "status": membership.status.value,
         "expiresAt": membership.expires_at.isoformat(),

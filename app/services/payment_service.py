@@ -24,6 +24,7 @@ from app.services.crm import record_funnel_event, set_crm_status
 from app.services.currency import plan_price_to_stars
 from app.services.logs import log_event
 from app.services.payments import create_payment_request, mark_payment_approved, mark_payment_rejected
+from app.services.renewals import OFFER_USED, check_offer, is_black_friday
 from app.services.subscription_service import SubscriptionService
 from app.utils.time import utc_now
 
@@ -46,6 +47,7 @@ class PaymentService:
         proof_message_id: int | None,
         metadata_json: dict | None = None,
     ) -> PaymentRequest:
+        await check_offer(self.session, user.id, plan, metadata_json)
         request = await create_payment_request(
             self.session,
             user=user,
@@ -76,6 +78,7 @@ class PaymentService:
         request: PaymentRequest,
         admin_user: User,
     ) -> tuple[Membership, list[tuple[str, str]]]:
+        await check_offer(self.session, request.user_id, request.plan, request.metadata_json, reviewing_proof=True)
         await mark_payment_approved(self.session, request=request, admin_user=admin_user)
         await record_funnel_event(
             self.session,
@@ -130,7 +133,7 @@ class PaymentService:
             **(membership.access_payload or {}),
             "links_created": len(links),
         }
-        return membership, links
+        return membership, [(link.chat_title, link.invite_link) for link in links]
 
     async def reject_payment(
         self,
@@ -172,6 +175,9 @@ class PaymentService:
             raise ValueError("El metodo seleccionado no es Telegram Stars.")
         if user.status == UserStatus.BANNED:
             raise ValueError("Tu acceso al bot está bloqueado.")
+        await check_offer(self.session, user.id, plan, metadata_json)
+        if subscription_period and is_black_friday(plan):
+            raise ValueError(OFFER_USED)
         conversion = plan_price_to_stars(plan, settings)
         amount_stars = conversion.stars_amount
         payload = f"stars:{plan.id}:{user.id}:{secrets.token_urlsafe(16)}"[:128]
@@ -239,6 +245,7 @@ class PaymentService:
     ) -> tuple[PaymentRequest, ExternalPaymentSession]:
         if not settings.external_payments_enabled:
             raise ValueError("Pagos externos desactivados.")
+        await check_offer(self.session, user.id, plan)
         request = PaymentRequest(
             user_id=user.id,
             plan_id=plan.id,
@@ -285,8 +292,8 @@ class PaymentService:
         if currency != "XTR":
             return False
         record = await self.session.scalar(
-            select(TelegramStarsPayment.id)
-            .join(PaymentRequest, PaymentRequest.id == TelegramStarsPayment.payment_request_id)
+            select(PaymentRequest)
+            .join(TelegramStarsPayment, PaymentRequest.id == TelegramStarsPayment.payment_request_id)
             .join(User, User.id == PaymentRequest.user_id)
             .where(
                 TelegramStarsPayment.invoice_payload == payload,
@@ -299,7 +306,16 @@ class PaymentService:
                 User.status != UserStatus.BANNED,
             )
         )
-        return record is not None
+        if record is None or not record.plan.is_active:
+            return False
+        if is_black_friday(record.plan):
+            try:
+                await check_offer(self.session, record.user_id, record.plan, record.metadata_json)
+            except ValueError:
+                return False
+            record.metadata_json = {**record.metadata_json, "offer_reserved_until": utc_now().timestamp() + 300}
+            await self.session.flush()
+        return True
 
     async def process_successful_stars_payment(
         self,

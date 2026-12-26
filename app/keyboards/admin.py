@@ -202,12 +202,12 @@ def pending_payments_keyboard(requests: list[PaymentRequest]) -> InlineKeyboardM
 
 def pending_payment_detail_keyboard(request_id: int, user_telegram_id: int) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    builder.button(text="Aprobar", callback_data=f"adm:pay:ok:{request_id}")
+    builder.button(text="Aprobar y enviar acceso", callback_data=f"adm:pay:ok:{request_id}")
     builder.button(text="Rechazar", callback_data=f"adm:pay:no:{request_id}")
     builder.button(text="Banear", callback_data=f"adm:pay:ban:{request_id}")
     builder.button(text="Contactar", url=f"tg://user?id={user_telegram_id}")
     builder.button(text="Volver a pendientes", callback_data="adm:pending")
-    builder.adjust(2, 2, 1)
+    builder.adjust(1, 2, 1, 1)
     return builder.as_markup()
 
 
@@ -277,17 +277,38 @@ def generated_links_keyboard(link_ids: list[int]) -> InlineKeyboardMarkup:
 
 def payment_review_keyboard(request_id: int, user_telegram_id: int) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    builder.button(text="Aprobar", callback_data=f"adm:pay:ok:{request_id}")
+    builder.button(text="Aprobar y enviar acceso", callback_data=f"adm:pay:ok:{request_id}")
     builder.button(text="Rechazar", callback_data=f"adm:pay:no:{request_id}")
     builder.button(text="Banear", callback_data=f"adm:pay:ban:{request_id}")
     builder.button(text="Contactar usuario", url=f"tg://user?id={user_telegram_id}")
-    builder.adjust(2)
+    builder.adjust(1, 2, 1)
     return builder.as_markup()
 
 
-def support_ban_keyboard(user_id: int) -> InlineKeyboardMarkup:
+def support_ban_keyboard(user_id: int, *, sent: bool = False) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.button(text="Banear", callback_data=f"support:ban:{user_id}")
+    builder.button(text="✓ Acceso enviado" if sent else "Enviar link de acceso",
+                   callback_data=f"support:access:{user_id}")
+    builder.adjust(1)
+    return builder.as_markup()
+
+
+def support_access_keyboard(
+    user_id: int, regular: Plan | None, current_id: int | None, *, pending: bool,
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    prefix = f"support:access:{user_id}"
+    if current_id:
+        builder.button(text="Reenviar sin sumar días", callback_data=f"{prefix}:resend:{current_id}")
+    if regular is not None and not pending:
+        action = "Renovar" if current_id else "Activar"
+        builder.button(
+            text=f"{action} {regular.name} · +{regular.duration_days} días",
+            callback_data=f"{prefix}:grant:{regular.id}:{current_id or 0}",
+        )
+    builder.button(text="Cancelar", callback_data=f"{prefix}:cancel")
+    builder.adjust(1)
     return builder.as_markup()
 
 

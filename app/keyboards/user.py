@@ -14,7 +14,7 @@ def main_menu_keyboard(mini_app_url: str | None = None, language: str = "es") ->
     builder.button(text=t(language, "btn.buy_membership"), callback_data="main:plans")
     builder.button(text=t(language, "btn.view_plans"), callback_data="main:plans")
     builder.button(text=t(language, "btn.membership_status"), callback_data="main:membership")
-    builder.button(text=t(language, "btn.renew"), callback_data="main:plans")
+    builder.button(text=t(language, "btn.renew"), callback_data="main:renew")
     builder.button(text=t(language, "btn.support"), callback_data="main:support")
     builder.button(text=t(language, "btn.faq"), callback_data="main:faq")
     builder.button(text=t(language, "btn.language"), callback_data="lang:select")
@@ -51,9 +51,15 @@ def payment_methods_keyboard(plan_id: int, methods: list[PaymentMethod], languag
     return builder.as_markup()
 
 
-def renewal_keyboard(membership_id: int, language: str = "es") -> InlineKeyboardMarkup:
+def renewal_keyboard(
+    membership_id: int, language: str = "es", *, target_name: str | None = None, available: bool = True,
+) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    builder.button(text=t(language, "btn.renew_now"), callback_data=f"renew:membership:{membership_id}")
+    if available:
+        label = t(language, "btn.renew_now")
+        if target_name:
+            label += f" · {target_name}"
+        builder.button(text=label, callback_data=f"renew:membership:{membership_id}")
     builder.button(text=t(language, "btn.view_plans"), callback_data="main:plans")
     builder.adjust(1)
     return builder.as_markup()

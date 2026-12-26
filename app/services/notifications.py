@@ -15,7 +15,9 @@ from app.models.admin import Admin
 from app.models.enums import ProofKind
 from app.models.membership import Membership
 from app.models.payment_request import PaymentRequest
+from app.models.plan import Plan
 from app.services.admins import list_admins, permissions_for
+from app.services.renewals import available_methods, is_black_friday
 from app.utils.text import h, money
 from app.utils.time import human_datetime
 
@@ -176,20 +178,44 @@ async def send_payment_rejected(
     )
 
 
+def _renewal_notice(
+    membership: Membership, settings: Settings, regular: Plan | None,
+) -> tuple[str, InlineKeyboardMarkup]:
+    promo = is_black_friday(membership.plan)
+    target = regular if promo else membership.plan
+    available = bool(target and target.is_active and available_methods(target, settings))
+    keyboard = renewal_keyboard(
+        membership.id, membership.user.preferred_language, available=available,
+        target_name=target.name if promo and target else None,
+    )
+    text = "Black Friday fue una oferta de una sola vez. " if promo else ""
+    if available:
+        text += (
+            f"Puedes continuar con <b>{h(target.name)}</b> por "
+            f"<b>{h(money(target.price, target.currency))}</b> durante {target.duration_days} días."
+        )
+    else:
+        text += "Consulta los planes disponibles o escribe al chat para recibir ayuda."
+    return text, keyboard
+
+
 async def send_membership_reminder(
     *,
     bot: Bot,
     membership: Membership,
     days_before: int,
     settings: Settings,
+    regular: Plan | None = None,
 ) -> None:
+    notice, keyboard = _renewal_notice(membership, settings, regular)
+    if is_black_friday(membership.plan) and regular:
+        notice += "\nSi renuevas antes del vencimiento, conservas tus días restantes."
     await bot.send_message(
         membership.user.telegram_id,
-        "<b>⚠️ Tu membresia esta por vencer.</b>\n\n"
-        f"Tu plan <b>{h(membership.plan.name)}</b> vence en {days_before} dia(s).\n"
-        f"Fecha de vencimiento: {human_datetime(membership.expires_at, settings.app_timezone)}\n\n"
-        "La renovacion requiere un nuevo comprobante y aprobacion manual del admin.",
-        reply_markup=renewal_keyboard(membership.id, membership.user.preferred_language),
+        "<b>Tu membresía está por vencer</b>\n\n"
+        f"Tu plan <b>{h(membership.plan.name)}</b> vence el "
+        f"{human_datetime(membership.expires_at, settings.app_timezone)}.\n\n{notice}",
+        reply_markup=keyboard,
     )
 
 
@@ -198,12 +224,13 @@ async def send_membership_expired(
     bot: Bot,
     membership: Membership,
     settings: Settings,
+    regular: Plan | None = None,
 ) -> None:
+    notice, keyboard = _renewal_notice(membership, settings, regular)
     await bot.send_message(
         membership.user.telegram_id,
-        "<b>Membresia vencida</b>\n\n"
-        f"Tu plan <b>{h(membership.plan.name)}</b> vencio el "
-        f"{human_datetime(membership.expires_at, settings.app_timezone)}.\n\n"
-        "El acceso fue revocado automaticamente. Puedes solicitar renovacion enviando un nuevo comprobante.",
-        reply_markup=renewal_keyboard(membership.id, membership.user.preferred_language),
+        "<b>Membresía vencida</b>\n\n"
+        f"Tu plan <b>{h(membership.plan.name)}</b> venció el "
+        f"{human_datetime(membership.expires_at, settings.app_timezone)}.\n\n{notice}",
+        reply_markup=keyboard,
     )

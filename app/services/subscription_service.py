@@ -81,15 +81,16 @@ class SubscriptionService:
         )
         return membership
 
-    async def expire(self, *, membership: Membership) -> None:
+    async def expire(self, *, membership: Membership, still_subscribed: bool = False) -> None:
         await expire_membership(self.session, membership)
-        await set_crm_status(
-            self.session,
-            user=membership.user,
-            status=CRMStatus.EXPIRED,
-            reason="subscription_expired",
-            metadata={"membership_id": membership.id},
-        )
+        if not still_subscribed:
+            await set_crm_status(
+                self.session,
+                user=membership.user,
+                status=CRMStatus.EXPIRED,
+                reason="subscription_expired",
+                metadata={"membership_id": membership.id},
+            )
         await record_funnel_event(
             self.session,
             user=membership.user,

@@ -12,6 +12,7 @@ from app.models.payment_request import PaymentRequest
 from app.models.plan import Plan
 from app.models.user import User
 from app.services.logs import log_event
+from app.services.renewals import is_black_friday, is_monthly_vip
 from app.utils.time import add_days, utc_now
 
 
@@ -34,29 +35,31 @@ async def activate_membership(
     *,
     user: User,
     plan: Plan,
-    payment_request: PaymentRequest,
+    payment_request: PaymentRequest | None,
     access_payload: dict | None = None,
 ) -> Membership:
-    current_same_plan = await session.scalar(
-        select(Membership).where(
-            Membership.user_id == user.id,
-            Membership.plan_id == plan.id,
-            Membership.status == MembershipStatus.ACTIVE,
-            Membership.expires_at > utc_now(),
-        )
-    )
+    # Serialize support grants and payments for the same subscriber, including
+    # the first activation where there is no membership row to lock yet.
+    await session.scalar(select(User.id).where(User.id == user.id).with_for_update())
+    current_memberships = await get_active_memberships(session, user.id)
     start = utc_now()
     base = start
-    if current_same_plan is not None:
-        base = max(current_same_plan.expires_at, start)
-        current_same_plan.status = MembershipStatus.CANCELLED
-        current_same_plan.cancelled_at = start
-        current_same_plan.revoke_reason = "Renewed by approved payment request"
+    for current in current_memberships:
+        conversion = is_monthly_vip(plan) and is_black_friday(current.plan)
+        if current.plan_id != plan.id and not conversion:
+            continue
+        base = max(current.expires_at, base)
+        if conversion and not active_chat_ids(current.plan).issubset(active_chat_ids(plan)):
+            # Keep any other destinations that are still owed until the original end date.
+            continue
+        current.status = MembershipStatus.CANCELLED
+        current.cancelled_at = start
+        current.revoke_reason = "Renewed by approved payment request" if payment_request else "Renewed by support"
 
     membership = Membership(
         user_id=user.id,
         plan_id=plan.id,
-        payment_request_id=payment_request.id,
+        payment_request_id=payment_request.id if payment_request else None,
         starts_at=start,
         expires_at=add_days(plan.duration_days, base),
         status=MembershipStatus.ACTIVE,
@@ -72,6 +75,10 @@ async def activate_membership(
         details={"membership_id": membership.id, "plan_id": plan.id},
     )
     return membership
+
+
+def active_chat_ids(plan: Plan) -> set[int]:
+    return {chat.telegram_chat_id for chat in (*plan.channels, *plan.groups) if chat.is_active}
 
 
 async def memberships_due_to_expire(session: AsyncSession) -> list[Membership]:

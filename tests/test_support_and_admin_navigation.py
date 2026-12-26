@@ -94,7 +94,7 @@ class SupportReplyFilterTests(unittest.IsolatedAsyncioTestCase):
 class SupportModerationTests(unittest.IsolatedAsyncioTestCase):
     async def test_photo_notification_includes_ban_for_its_sender(self) -> None:
         thread = SimpleNamespace(id=12, unread_admin_count=0)
-        session = SimpleNamespace(scalar=AsyncMock(return_value=thread), add=MagicMock())
+        session = SimpleNamespace(scalar=AsyncMock(return_value=thread), add=MagicMock(), flush=AsyncMock())
         user = SimpleNamespace(id=45, telegram_id=1234, display_name="Customer")
         message = SimpleNamespace(
             chat=SimpleNamespace(id=user.telegram_id), message_id=29, text=None, caption=None,
@@ -116,6 +116,9 @@ class SupportModerationTests(unittest.IsolatedAsyncioTestCase):
         button = bot.copy_message.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
         self.assertEqual(button.text, "Banear")
         self.assertEqual(button.callback_data, "support:ban:45")
+        access = bot.copy_message.await_args.kwargs["reply_markup"].inline_keyboard[1][0]
+        self.assertEqual(access.text, "Enviar link de acceso")
+        self.assertEqual(access.callback_data, "support:access:45")
 
     async def test_banned_sender_cannot_reach_support_handler(self) -> None:
         actor = User(id=1234, is_bot=False, first_name="Customer")

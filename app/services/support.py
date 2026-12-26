@@ -51,19 +51,19 @@ async def forward_user_message_to_admins(
 ) -> int:
     thread = await _open_incoming_thread(session, user)
 
-    session.add(
-        InboxMessage(
-            support_thread_id=thread.id,
-            user_id=user.id,
-            direction="USER_TO_ADMIN",
-            telegram_chat_id=message.chat.id,
-            telegram_message_id=message.message_id,
-            content_type=message.content_type,
-            text=message.text or message.caption,
-            file_id=_message_file_id(message),
-            sent_at=utc_now(),
-        )
+    inbox = InboxMessage(
+        support_thread_id=thread.id,
+        user_id=user.id,
+        direction="USER_TO_ADMIN",
+        telegram_chat_id=message.chat.id,
+        telegram_message_id=message.message_id,
+        content_type=message.content_type,
+        text=message.text or message.caption,
+        file_id=_message_file_id(message),
+        sent_at=utc_now(),
     )
+    session.add(inbox)
+    await session.flush()
 
     text_preview = (message.text or message.caption or message.content_type)[:500]
     header = (
@@ -78,15 +78,28 @@ async def forward_user_message_to_admins(
     for chat_id in await admin_chat_ids(session, settings, permission="support"):
         try:
             header_message = await bot.send_message(chat_id, header)
+        except TelegramAPIError:
+            continue
+        message_ids = [header_message.message_id]
+        keyboard = ban_keyboard if chat_id in ban_admins else None
+        try:
             copied = await bot.copy_message(
                 chat_id=chat_id,
                 from_chat_id=message.chat.id,
                 message_id=message.message_id,
-                reply_markup=ban_keyboard if chat_id in ban_admins else None,
+                reply_markup=keyboard,
             )
+            message_ids.append(copied.message_id)
         except TelegramAPIError:
-            continue
-        for admin_message_id in [header_message.message_id, copied.message_id]:
+            # Some message types cannot be copied. Keep the header actionable.
+            if keyboard:
+                try:
+                    await bot.edit_message_reply_markup(
+                        chat_id=chat_id, message_id=header_message.message_id, reply_markup=keyboard,
+                    )
+                except TelegramAPIError:
+                    pass
+        for admin_message_id in message_ids:
             session.add(
                 SupportReplyMap(
                     thread_id=thread.id,
@@ -94,6 +107,7 @@ async def forward_user_message_to_admins(
                     admin_chat_id=chat_id,
                     admin_message_id=admin_message_id,
                     user_message_id=message.message_id,
+                    metadata_json={"inbox_message_id": inbox.id},
                 )
             )
         sent_count += 1

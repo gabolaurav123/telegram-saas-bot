@@ -27,6 +27,7 @@ from app.services.payment_methods import get_payment_method
 from app.services.payment_service import PaymentService
 from app.services.payments import get_payment_request
 from app.services.plans import get_plan
+from app.services.renewals import available_methods, check_offer, is_black_friday, renewal_plan, renewal_text
 from app.services.users import get_or_create_user
 from app.states.purchase import PurchaseStates
 from app.utils.i18n import t
@@ -113,6 +114,13 @@ async def cb_select_payment_method(
         user = await get_or_create_user(session, callback.from_user)
         await callback.answer(t(user.preferred_language, "plan.unavailable"), show_alert=True)
         return
+    if is_black_friday(plan):
+        user = await get_or_create_user(session, callback.from_user)
+        try:
+            await check_offer(session, user.id, plan)
+        except ValueError as exc:
+            await callback.answer(str(exc), show_alert=True)
+            return
     method = _active_plan_method(plan, int(method_id_raw))
     if method is None:
         user = await get_or_create_user(session, callback.from_user)
@@ -141,6 +149,7 @@ async def cb_select_payment_method(
 async def cb_renew_membership(
     callback: CallbackQuery,
     session: AsyncSession,
+    settings: Settings,
 ) -> None:
     membership_id = int(callback.data.split(":")[-1])
     membership = await session.scalar(
@@ -154,17 +163,24 @@ async def cb_renew_membership(
     if membership is None or membership.user.telegram_id != callback.from_user.id:
         await callback.answer("Membresia no encontrada.", show_alert=True)
         return
-    methods = [method for method in membership.plan.payment_methods if method.is_active]
+    await _show_renewal(callback, membership, await renewal_plan(session, membership.plan), settings)
+
+
+async def _show_renewal(
+    callback: CallbackQuery, membership: Membership, target: Plan | None, settings: Settings,
+) -> None:
+    if target is None:
+        await callback.answer(t(membership.user.preferred_language, "plan.unavailable"), show_alert=True)
+        return
+    methods = available_methods(target, settings)
     if not methods:
         await callback.answer(t(membership.user.preferred_language, "plan.no_methods"), show_alert=True)
         return
     await callback.message.edit_text(
-        t(membership.user.preferred_language, "renew.title", plan=h(membership.plan.name))
-        + "\n\n"
-        + t(membership.user.preferred_language, "renew.select_payment"),
+        renewal_text(membership.plan, target, membership.user.preferred_language),
         reply_markup=renewal_payment_methods_keyboard(
             membership_id=membership.id,
-            plan_id=membership.plan.id,
+            plan_id=target.id,
             methods=methods,
             language=membership.user.preferred_language,
         ),
@@ -187,15 +203,17 @@ async def cb_select_renewal_payment_method(
             selectinload(Membership.plan).selectinload(Plan.payment_methods),
             selectinload(Membership.plan).selectinload(Plan.payment_messages),
         )
-        .where(Membership.id == int(membership_id_raw), Membership.plan_id == int(plan_id_raw))
+        .where(Membership.id == int(membership_id_raw))
     )
     if membership is None or membership.user.telegram_id != callback.from_user.id:
         await callback.answer("Membresia no encontrada.", show_alert=True)
         return
-    if membership.plan is None or not membership.plan.is_active:
-        await callback.answer(t(membership.user.preferred_language, "plan.unavailable"), show_alert=True)
+    target = await renewal_plan(session, membership.plan)
+    if target is None or target.id != int(plan_id_raw):
+        # Never charge the regular price from an old promotional button.
+        await _show_renewal(callback, membership, target, settings)
         return
-    method = _active_plan_method(membership.plan, int(method_id_raw))
+    method = _active_plan_method(target, int(method_id_raw))
     if method is None:
         await callback.answer(t(membership.user.preferred_language, "payment.method_unavailable"), show_alert=True)
         return
@@ -205,7 +223,7 @@ async def cb_select_renewal_payment_method(
             state=state,
             session=session,
             settings=settings,
-            plan=membership.plan,
+            plan=target,
             method=method,
             renewal_membership_id=membership.id,
         )
@@ -213,7 +231,7 @@ async def cb_select_renewal_payment_method(
     await _render_payment_instructions(
         callback=callback,
         state=state,
-        plan=membership.plan,
+        plan=target,
         method_id=int(method_id_raw),
         session=session,
         renewal_membership_id=membership.id,
@@ -248,7 +266,7 @@ async def receive_payment_proof(
     method = await get_payment_method(session, int(data["payment_method_id"]))
     user = await get_or_create_user(session, message.from_user)
 
-    if plan is None or method is None:
+    if plan is None or not plan.is_active or method is None or not _active_plan_method(plan, method.id):
         await message.answer("La compra ya no esta disponible. Inicia de nuevo desde /plans.")
         await state.clear()
         return

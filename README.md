@@ -61,7 +61,8 @@ requirements.txt
 - Metodos de pago configurables por plan desde `/settings -> Planes -> Metodos del plan`.
 - Registro automatico de canales/grupos cuando el bot es agregado como administrador.
 - Scheduler para recordatorios a 3 dias, 1 dia y expiracion.
-- Recordatorios con boton "Renovar ahora"; la renovacion siempre requiere comprobante y aprobacion manual.
+- Los recordatorios de Black Friday ofrecen el plan activo `1 MES VIP` con su precio y métodos actuales. La promoción se puede usar una sola vez por usuario. Renovar antes del vencimiento conserva los días restantes. Las transferencias requieren revisión y Stars se valida en Telegram.
+- En los mensajes nuevos de soporte, los administradores pueden usar `Enviar link de acceso` después de verificar el comprobante. La confirmación activa o renueva el mes normal y envía una invitación privada. También pueden reenviar un acceso vigente sin sumar días. Esta entrega manual no registra un pago. Si hay un comprobante pendiente, se revisa en Pagos.
 - Expulsion automatica de usuarios vencidos con log a admins y eventos de acceso.
 - Logs de auditoria en base de datos y archivo local.
 - Exportacion CSV en ZIP desde el panel de backups.

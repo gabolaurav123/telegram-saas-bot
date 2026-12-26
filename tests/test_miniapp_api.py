@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.config.settings import Settings
 from app.database.base import Base
 from app.models.admin import Admin
+from app.models.channel import Channel
 from app.models.enums import MembershipStatus, PaymentProvider, PaymentRequestStatus, Role
 from app.models.generated_invite_link import GeneratedInviteLink
 from app.models.membership import Membership
@@ -159,6 +160,32 @@ class MiniAppAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(refreshed["memberships"][0]["links"]), 1)
         self.assertEqual((await self.api("POST", "client/plans/1/buy", 104))[0], 400)
         self.assertFalse(self.bot.send_message.called)
+
+    async def test_inactive_offer_renews_only_at_regular_price_in_mini_app(self):
+        async with self.factory.begin() as session:
+            offer = await session.get(Plan, 1)
+            offer.name, offer.slug, offer.is_active = "BLACK FRIDAY VIP ❤️", "black-friday-vip", False
+            offer.channels.append(Channel(telegram_chat_id=-1001, title="Club"))
+            session.add(Plan(id=2, slug="1-mes-vip", name="1 MES VIP", price=220, currency="MXN",
+                             duration_days=30, channels=list(offer.channels), payment_methods=list(offer.payment_methods)))
+        _, data = await self.api("GET", "client/dashboard", 104)
+        member = data["memberships"][0]
+        self.assertTrue(member["oneTime"] and member["canRenew"])
+        self.assertEqual(member["renewalPlan"]["id"], 2)
+        self.assertEqual(member["renewalPlan"]["price"], "220.00")
+        self.assertEqual((await self.api("POST", "client/memberships/1/renew", 104))[0], 200)
+        send = self.bot.send_message.await_args
+        self.assertIn("220.00 MXN", send.args[1])
+        self.assertEqual(send.kwargs["reply_markup"].inline_keyboard[0][0].callback_data, "renewmethod:1:2:1")
+        async with self.factory.begin() as session:
+            (await session.get(Plan, 1)).is_active = True
+            (await session.get(Plan, 2)).is_active = False
+        _, data = await self.api("GET", "client/dashboard", 104)
+        self.assertFalse(data["memberships"][0]["canRenew"])
+        self.assertEqual(data["plans"], [])
+        self.assertEqual((await self.api("POST", "client/plans/1/buy", 104))[0], 400)
+        self.assertEqual((await self.api("POST", "client/memberships/1/renew", 104))[0], 400)
+        self.bot.send_message.assert_awaited_once()
 
     async def test_reply_replays_once_and_resolution_detects_updates(self):
         path = "admin/inbox/1"

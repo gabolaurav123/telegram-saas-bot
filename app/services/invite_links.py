@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 from app.config.settings import Settings
 from app.models.channel import Channel
 from app.models.access_event import MembershipAccessEvent
-from app.models.enums import AccessEventKind, LogAction
+from app.models.enums import AccessEventKind, LogAction, MembershipStatus
 from app.models.generated_invite_link import GeneratedInviteLink
 from app.models.group import TelegramGroup
 from app.models.plan import Plan
@@ -289,6 +289,10 @@ async def reissue_expired_link(
     if old.join_confirmed:
         raise ValueError("El usuario ya uso este link.")
     expire_at = utc_now() + timedelta(hours=max(10, settings.approved_invite_link_ttl_hours))
+    if old.membership:
+        if old.membership.status != MembershipStatus.ACTIVE or old.membership.expires_at <= utc_now():
+            raise ValueError("La membresía ya no está activa.")
+        expire_at = min(expire_at, old.membership.expires_at)
     if old.revoked_at is None:
         try:
             await bot.revoke_chat_invite_link(old.telegram_chat_id, old.invite_link)

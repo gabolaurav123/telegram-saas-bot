@@ -107,12 +107,13 @@ async def create_invite_links_for_plan(
     plan: Plan,
     user: User,
     membership: Membership,
-    payment_request: PaymentRequest,
+    payment_request: PaymentRequest | None,
     approved_by: User | None,
     settings: Settings,
-) -> list[tuple[str, str]]:
-    expire_date = utc_now() + timedelta(hours=max(10, settings.approved_invite_link_ttl_hours))
-    links: list[tuple[str, str]] = []
+    skip_chat_ids: set[int] | None = None,
+) -> list[GeneratedInviteLink]:
+    expire_date = min(membership.expires_at, utc_now() + timedelta(hours=max(10, settings.approved_invite_link_ttl_hours)))
+    links: list[GeneratedInviteLink] = []
 
     managed_chats: list[tuple[str, int, int | None, int | None]] = [
         (channel.title, channel.telegram_chat_id, channel.id, None)
@@ -126,6 +127,8 @@ async def create_invite_links_for_plan(
     )
 
     for title, chat_id, channel_id, group_id in managed_chats:
+        if skip_chat_ids and chat_id in skip_chat_ids:
+            continue
         try:
             invite = await bot.create_chat_invite_link(
                 chat_id=chat_id,
@@ -142,7 +145,7 @@ async def create_invite_links_for_plan(
             approved_by_user_id=approved_by.id if approved_by else None,
             plan_id=plan.id,
             membership_id=membership.id,
-            payment_request_id=payment_request.id,
+            payment_request_id=payment_request.id if payment_request else membership.payment_request_id,
             channel_id=channel_id,
             group_id=group_id,
             telegram_chat_id=chat_id,
@@ -151,7 +154,7 @@ async def create_invite_links_for_plan(
             expire_at=expire_date,
         )
         session.add(record)
-        links.append((title, invite.invite_link))
+        links.append(record)
     await session.flush()
     return links
 

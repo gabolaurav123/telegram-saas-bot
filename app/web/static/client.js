@@ -88,6 +88,12 @@ const strings = {
   active: ["Activa", "Active", "Ativa"],
   expiresSoon: ["Vence pronto", "Expires soon", "Vence em breve"],
   renew: ["Renovar en Telegram", "Renew in Telegram", "Renovar no Telegram"],
+  oneTime: [
+    "Black Friday fue una oferta de una sola vez.",
+    "Black Friday was a one-time offer.",
+    "A Black Friday foi uma oferta única.",
+  ],
+  continueWith: ["Continúa con {plan}", "Continue with {plan}", "Continue com {plan}"],
   accessHelp: ["Ayuda con mi acceso", "Get help with access", "Ajuda com meu acesso"],
   enter: ["Entrar a {title}", "Enter {title}", "Entrar em {title}"],
   enterDefault: ["Abrir invitación", "Open invitation", "Abrir convite"],
@@ -464,6 +470,16 @@ function membershipCard(member) {
         );
     });
     card.append(group);
+  }
+  if (member.oneTime) {
+    card.append(element("p", "club-meta", tr("oneTime")));
+    const next = member.renewalPlan;
+    if (member.canRenew && next) {
+      const duration = tr(next.durationDays === 1 ? "durationOne" : "durationMany", { n: next.durationDays });
+      card.append(element("p", "club-meta", [
+        tr("continueWith", { plan: next.name }), money(next.price, next.currency), duration,
+      ].join(" · ")));
+    }
   }
   const actions = element("div", "club-member-actions");
   if (member.canRenew !== false) {
